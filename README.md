@@ -126,7 +126,7 @@ v0 = v1 = 0
 «id → название» напрямую. Часть имён — из Windows-сборки, менее надёжным
 способом; такие помечены `(?)`.
 
-## Сборка из исходников
+## Сборка
 
 ```powershell
 # запуск без сборки
@@ -137,12 +137,19 @@ python -m unittest discover -s tests -v   # 17 тестов без файлов 
 python selftest.py                        # round-trip на реальных дампах
 python gui_smoke.py file.vsf              # автопрогон GUI
 
-# сборка exe (PyInstaller скачается в build\pylib, pip не нужен)
+# exe: PyInstaller скачается в build\pylib, pip не нужен
 pwsh -File build_exe.ps1
 ```
 
-Версия хранится в одном месте — `vsf_tool/version.py`; из неё берутся `--version`,
-заголовок окна и ресурс версии Windows в собранных exe.
+Получается `dist\VegaSettings.exe` (onefile), `dist\VegaSettingsPortable\`
+(onedir) и `dist\vsf.exe` (консольный).
+
+Подробности, ручная сборка без наших скриптов, требования и разбор типичных
+ошибок — **[docs/BUILD.md](docs/BUILD.md)**. Зависимости сборки зафиксированы в
+`requirements-build.txt`; CI собирает релизы по тегу `v*`.
+
+Версия хранится в одном месте — `vsf_tool/version.py`; из неё берутся
+`--version`, заголовок окна и ресурс версии Windows в собранных exe.
 
 ## Ограничения
 
@@ -157,4 +164,5 @@ pwsh -File build_exe.ps1
 
 [MIT](LICENSE). Проект не связан с производителем телематики Vega; работа с
 файлами — на ваш риск.
+
 

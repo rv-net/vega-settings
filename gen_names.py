@@ -85,4 +85,4 @@ lines.append('        return n + " (?)"')
 lines.append('    return n')
 
 open('vsf_tool/names.py', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-print(f'{len(rows)} имён, уверенных {len(conf)} -> vsf_tool/names.py')
+print(f'{len(rows)} names, {len(conf)} confident -> vsf_tool/names.py')

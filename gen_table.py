@@ -18,4 +18,4 @@ for rid in sorted(N.NAMES):
     mark = 'да' if rid in N.CONFIDENT else 'предположительно'
     lines.append(f'| {rid} | {N.NAMES[rid]} | {mark} |')
 open(dst, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-print(f'{len(N.NAMES)} строк -> {os.path.abspath(dst)}')
+print(f'{len(N.NAMES)} rows -> {os.path.abspath(dst)}')

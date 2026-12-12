@@ -68,14 +68,14 @@ def fetch(url, dst, tries=3):
                     f.write(chunk)
             return os.path.getsize(dst)
         except Exception as e:
-            print(f'  попытка {attempt}: {e}', flush=True)
+            print(f'  attempt {attempt}: {e}', flush=True)
             time.sleep(2)
     raise RuntimeError(f'не удалось скачать {url}')
 
 
 def main():
     for pkg in PACKAGES:
-        print(f'[{pkg}] ищем на PyPI…', flush=True)
+        print(f'[{pkg}] looking up PyPI...', flush=True)
         with urllib.request.urlopen(f'https://pypi.org/pypi/{pkg}/json', timeout=90) as r:
             meta = json.load(r)
         files = meta['urls'] or []
@@ -84,13 +84,13 @@ def main():
             files = meta['releases'][ver]
         wheel = pick_wheel(files)
         if not wheel:
-            print(f'  !! нет wheel для {pkg} (версия {meta["info"]["version"]})', flush=True)
+            print(f'  !! no wheel for {pkg} (version {meta["info"]["version"]})', flush=True)
             continue
         dst = os.path.join(WHEELS, wheel['filename'])
         size = fetch(wheel['url'], dst)
-        print(f'  {wheel["filename"]}  {size / 1024:.0f} КБ', flush=True)
+        print(f'  {wheel["filename"]}  {size / 1024:.0f} KB', flush=True)
 
-    print('\nраспаковка в build/pylib …', flush=True)
+    print('\nunpacking into build/pylib ...', flush=True)
     for name in sorted(os.listdir(WHEELS)):
         if not name.endswith('.whl'):
             continue
@@ -100,7 +100,7 @@ def main():
 
     boot = os.path.join(PYLIB, 'PyInstaller', 'bootloader', 'Windows-64bit-intel')
     ok = os.path.isdir(boot) and os.path.exists(os.path.join(boot, 'run.exe'))
-    print(f'\nbootloader на месте: {ok}')
+    print(f'\nbootloader present: {ok}')
 
 
 if __name__ == '__main__':

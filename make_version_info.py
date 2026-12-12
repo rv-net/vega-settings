@@ -51,4 +51,4 @@ out = os.path.join(HERE, 'build', 'version_info.txt')
 os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, 'w', encoding='utf-8') as f:
     f.write(TEMPLATE)
-print(f'{out} — версия {__version__}')
+print(f'{out} - version {__version__}')
