@@ -1,11 +1,14 @@
-# Build standalone exe for Vega Settings (version is taken from vsf_tool\version.py).
+# Build standalone exe for Vega Settings (version comes from vsf_tool\version.py).
 #
-#   pwsh -File build_exe.ps1
+#   pwsh -File build_exe.ps1             portable (onedir) GUI + CLI  [recommended]
+#   pwsh -File build_exe.ps1 -Onefile    also build single-file exe (needs writable %TEMP%)
 #
-# Result:
-#   dist\VegaSettings.exe                  onefile GUI (with splash)
-#   dist\VegaSettingsPortable\...exe       onedir GUI (instant start)
-#   dist\vsf.exe                           console CLI
+# Output:
+#   dist\VegaSettings\VegaSettings.exe        GUI, onedir - starts instantly
+#   dist\vsf\vsf.exe                          CLI, onedir
+#   dist\VegaSettings.exe                     onefile GUI (only with -Onefile)
+
+param([switch]$Onefile)
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
@@ -22,7 +25,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'assets\splash.png')))
     & python (Join-Path $PSScriptRoot 'make_splash.py')
 }
 Write-Host 'Preparing version resource ...'
-# splash is a committed asset: assets\splash.png (regenerate with make_splash.py if needed)
 & python (Join-Path $PSScriptRoot 'make_version_info.py')
 
 $env:PYTHONPATH = $pylib
@@ -33,7 +35,7 @@ $verfile = Join-Path $PSScriptRoot 'build\version_info.txt'
 function Build-Exe {
     param([string]$Script, [string]$Name, [string[]]$Extra)
 
-    Write-Host "Building $Name.exe from $Script ..."
+    Write-Host "Building $Name ..."
     $pyArgs = @(
         '-m', 'PyInstaller',
         '--noconfirm',
@@ -50,11 +52,16 @@ function Build-Exe {
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $Name" }
 }
 
-Build-Exe -Script 'vsf_gui.pyw' -Name 'VegaSettings' -Extra @('--onefile', '--windowed', '--splash', $splash)
-Build-Exe -Script 'vsf_gui.pyw' -Name 'VegaSettingsPortable' -Extra @('--onedir', '--windowed')
-Build-Exe -Script 'vsfview.py' -Name 'vsf' -Extra @('--onefile', '--console')
+# ??????????? ??????: ?????? ?? ????????????? ??? ??????, %TEMP% ?? ?????.
+Build-Exe -Script 'vsf_gui.pyw' -Name 'VegaSettings' -Extra @('--onedir', '--windowed')
+Build-Exe -Script 'vsfview.py'  -Name 'vsf'         -Extra @('--onedir', '--console')
+
+if ($Onefile) {
+    # ???????????? ?????? ??????, ?? ??? ?????? ????? ?? ????????? ?????:
+    # ???? %TEMP% ?????? ?????????/???????????, exe ?? ??????????.
+    Build-Exe -Script 'vsf_gui.pyw' -Name 'VegaSettingsOnefile' -Extra @('--onefile', '--windowed', '--splash', $splash)
+    Move-Item -Force (Join-Path $dist 'VegaSettingsOnefile.exe') (Join-Path $dist 'VegaSettings.exe')
+}
 
 Write-Host ''
-Get-ChildItem -LiteralPath $dist | ForEach-Object {
-    '{0}' -f $_.Name
-}
+Get-ChildItem -LiteralPath $dist | ForEach-Object { '  {0}' -f $_.Name }

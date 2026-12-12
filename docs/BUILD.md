@@ -19,7 +19,7 @@ pwsh -File build_exe.ps1
    конкретные wheel-файлы по JSON API PyPI и распаковывает их. **pip не нужен**:
    в некоторых окружениях он зависает на разрешении зависимостей;
 2. сгенерирует ресурс версии (`make_version_info.py`);
-3. соберёт три файла в `dist\`.
+3. соберёт две портативные папки в `dist\`.
 
 Заставка — готовый файл `assets\splash.png` в репозитории, никаких
 зависимостей для сборки она не требует. Перерисовать её можно через
@@ -38,9 +38,9 @@ python -m pip install --target build\pylib -r requirements-build.txt
 
 | файл | как собирается |
 |---|---|
-| `dist\VegaSettings.exe` | `--onefile --windowed --splash build\splash.png` |
-| `dist\VegaSettingsPortable\VegaSettingsPortable.exe` | `--onedir --windowed` |
-| `dist\vsf.exe` | `--onefile --console` |
+| `dist\VegaSettings\VegaSettings.exe` | `--onedir --windowed` |
+| `dist\vsf\vsf.exe` | `--onedir --console` |
+| `dist\VegaSettings.exe` | только с ключом `-Onefile`: `--onefile --windowed --splash` |
 
 Версия берётся из `vsf_tool/version.py` и попадает и в `--version`, и в ресурс
 версии Windows (свойства exe → «Подробно»).
@@ -59,9 +59,10 @@ python -m PyInstaller --noconfirm --onefile --windowed --name VegaSettings `
   в сборку. Приложение закрывает заставку само, но только если переменная
   `_PYI_SPLASH_IPC` присутствует — иначе в сборке без заставки модуль падает
   при импорте и оконный процесс умирает молча;
-* **onefile** распаковывается в `%TEMP%` при старте. Если там нет места или
-  прав, exe не запустится — тогда берите onedir-сборку: она ничего не
-  распаковывает;
+* **onefile** распаковывается в `%TEMP%` при старте. Если запись туда запрещена
+  (политика, антивирус, корпоративный образ), exe падает с «Could not create
+  temporary directory» — поэтому в релизах только onedir-сборки, а `-Onefile`
+  остаётся опцией для тех, у кого `%TEMP%` рабочий;
 * `--version-file` — обычный `VSVersionInfo`, генерируется
   `make_version_info.py`.
 
@@ -99,4 +100,5 @@ git push origin main --tags
 | `UnicodeEncodeError` в служебных скриптах | stdout не UTF-8; все скрипты сборки печатают только ASCII, но сторонние — нет. Запустите `set PYTHONIOENCODING=utf-8` |
 | `fetch_wheels.py` не может достучаться до PyPI | нет сети; поставьте зависимости заранее через `pip install --target build\pylib -r requirements-build.txt` |
 | exe стартует и сразу закрывается | почти всегда `%TEMP%`: нет прав/места. Проверьте onedir-сборку |
+
 

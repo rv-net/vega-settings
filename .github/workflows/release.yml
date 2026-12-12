@@ -1,6 +1,6 @@
 name: release
 
-# Собирает exe и прикладывает их к релизу при пуше тега vX.Y.Z.
+# Собирает портативные сборки и прикладывает их к релизу при пуше тега vX.Y.Z.
 # Можно запустить вручную (workflow_dispatch) — тогда только соберёт артефакты.
 on:
   push:
@@ -31,22 +31,22 @@ jobs:
       - name: Тесты
         run: python -m unittest discover -s tests -v
 
-      - name: Сборка exe
+      - name: Сборка
         run: pwsh -File build_exe.ps1
 
-      - name: Упаковать портативную сборку
+      - name: Упаковать
         shell: pwsh
         run: |
-          Compress-Archive -Path 'dist\VegaSettingsPortable\*' `
-                           -DestinationPath "dist\VegaSettingsPortable-${{ steps.ver.outputs.version }}.zip"
+          $v = "${{ steps.ver.outputs.version }}"
+          Compress-Archive -Path 'dist\VegaSettings\*' -DestinationPath "dist\VegaSettings-$v.zip"
+          Compress-Archive -Path 'dist\vsf\*'          -DestinationPath "dist\vsf-$v.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: vega-settings-exe
+          name: vega-settings
           path: |
-            dist/VegaSettings.exe
-            dist/vsf.exe
-            dist/VegaSettingsPortable-*.zip
+            dist/VegaSettings-*.zip
+            dist/vsf-*.zip
 
       - name: Приложить к релизу
         if: startsWith(github.ref, 'refs/tags/')
@@ -55,8 +55,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
+          $v = "${{ steps.ver.outputs.version }}"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --title "Vega Settings $tag" --notes "См. CHANGELOG.md"
           }
-          gh release upload $tag dist/VegaSettings.exe dist/vsf.exe "dist/VegaSettingsPortable-${{ steps.ver.outputs.version }}.zip" --clobber
+          gh release upload $tag "dist\VegaSettings-$v.zip" "dist\vsf-$v.zip" --clobber

@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Совместимость со старым запуском.
+"""Точка входа CLI.
 
-    python vsfview.py info|blocks|list|dump|csv|json|find|diff ...
+    python vsfview.py <команда> ...
 
-Всё это теперь живёт в пакете vsf_tool (см. README.md):
-    python -m vsf_tool <команда> ...
+При запуске двойным кликом (без аргументов) показывает справку и ждёт Enter,
+чтобы окно консоли не закрывалось мгновенно.
 """
 import sys
 
-from vsf_tool.cli import main
+from vsf_tool.cli import main, build_parser
+
+
+def _double_click_help() -> int:
+    build_parser().print_help()
+    print()
+    try:
+        input('Нажмите Enter, чтобы закрыть...')
+    except EOFError:
+        pass
+    return 0
+
 
 if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        sys.exit(_double_click_help())
     sys.exit(main())
