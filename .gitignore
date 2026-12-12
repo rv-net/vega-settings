@@ -18,3 +18,4 @@ venv/
 /*.log
 /screenshot*.png
 /*.tmp
+/shot.*
