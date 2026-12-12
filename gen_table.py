@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Обновляет vsf_names_table.md (в родительском каталоге) из vsf_tool/names.py."""
+"""Обновляет docs/NAMES.md — таблицу расшифрованных id из vsf_tool/names.py."""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vsf_tool import names as N  # noqa: E402
 
-dst = os.path.join('..', 'vsf_names_table.md')
+dst = os.path.join('docs', 'NAMES.md')
 lines = ['# Расшифровка id настроек', '',
          f'Всего: **{len(N.NAMES)}** id, из них уверенно — {len(N.CONFIDENT)}.', '',
          'Источник: `CSystemDataObj::fillSettingsNames()` из конфигураторов Vega.',
@@ -19,3 +19,4 @@ for rid in sorted(N.NAMES):
     lines.append(f'| {rid} | {N.NAMES[rid]} | {mark} |')
 open(dst, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print(f'{len(N.NAMES)} rows -> {os.path.abspath(dst)}')
+

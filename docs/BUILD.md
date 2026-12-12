@@ -102,3 +102,21 @@ git push origin main --tags
 | exe стартует и сразу закрывается | почти всегда `%TEMP%`: нет прав/места. Проверьте onedir-сборку |
 
 
+
+## Вспомогательные скрипты
+
+Всё, что лежит в корне, кроме самого пакета:
+
+| файл | зачем |
+|---|---|
+| `build_exe.ps1` | сборка exe (`-Onefile` — ещё и однофайловый вариант) |
+| `fetch_wheels.py` | качает PyInstaller в `build\pylib` без pip |
+| `make_version_info.py` | ресурс версии для exe (`build\version_info.txt`) |
+| `make_splash.py` | перерисовывает `assets\splash.png` (нужен Pillow) |
+| `make_screenshot.ps1` | снимок окна для `docs\screenshot.png`; файл задаётся `-Source` |
+| `gen_names.py` | `id_names.txt` → `vsf_tool\names.py` |
+| `gen_table.py` | `vsf_tool\names.py` → `docs\NAMES.md` |
+| `selftest.py` | проверки на реальных дампах (нужен `*.vsf`) |
+| `gui_smoke.py` | автопрогон GUI без человека |
+| `tests\` | 25 юнит-тестов, файлы устройства не нужны |
+| `vsf.cmd` | запуск из исходников, если Python в PATH |

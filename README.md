@@ -86,6 +86,10 @@ python -m vsf_tool blocks file.vsf
 python -m vsf_tool gui file.vsf
 ```
 
+Есть и запускалка `vsf.cmd` для тех, у кого Python в PATH: двойной клик без
+аргументов показывает подсказку, а `vsf.cmd blocks file.vsf` работает как
+обычная команда.
+
 Полный список команд: `vsf.exe --help`.
 
 ## Формат файла
@@ -118,7 +122,7 @@ v0 = v1 = 0
 подпись = pack('<II', v0, v1)
 ```
 
-Подробнее — в [docs/FORMAT.md](docs/FORMAT.md).
+Подробнее — в [docs/FORMAT.md](docs/FORMAT.md), полная таблица id — в [docs/NAMES.md](docs/NAMES.md).
 
 ## Откуда взялись названия настроек
 
@@ -167,6 +171,7 @@ pwsh -File build_exe.ps1
 
 [MIT](LICENSE). Проект не связан с производителем телематики Vega; работа с
 файлами — на ваш риск.
+
 
 
 
