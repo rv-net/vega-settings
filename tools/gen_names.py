@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Генерирует vsf_names.py из id_names.txt (id -> имя настройки).
 
 Помечает «уверенные» имена (константа id найдена рядом со строкой в функции
 fillSettingsNames, расстояние <= 30 байт) и «предположительные» (дальше).
 """
+
+import os
+import sys
+
+# Скрипт лежит в tools/, а id_names.txt и пакет — в корне репозитория.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
 # Ручные уточнения там, где содержимое файла подтверждает конкретное имя
 # (строки «Адрес сервера %1», «APN для СИМ-карты %1» в exe есть, но константа
 #  id рядом с ними в коде не попала под эвристику).
@@ -34,7 +43,7 @@ EXACT = {
 }
 
 rows = []
-with open('id_names.txt', encoding='utf-8') as f:
+with open(os.path.join('tools', 'id_names.txt'), encoding='utf-8') as f:
     for line in f:
         parts = line.rstrip('\n').split('\t')
         if len(parts) < 3:
@@ -86,3 +95,5 @@ lines.append('    return n')
 
 open('vsf_tool/names.py', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print(f'{len(rows)} names, {len(conf)} confident -> vsf_tool/names.py')
+
+

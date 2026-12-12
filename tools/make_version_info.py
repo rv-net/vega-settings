@@ -7,8 +7,10 @@
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Скрипт лежит в tools\, а build\ и пакет — в корне репозитория.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+os.chdir(HERE)
 
 from vsf_tool.version import APP_NAME, __version__, COPYRIGHT  # noqa: E402
 
@@ -52,3 +54,4 @@ os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, 'w', encoding='utf-8') as f:
     f.write(TEMPLATE)
 print(f'{out} - version {__version__}')
+

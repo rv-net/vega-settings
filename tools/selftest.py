@@ -14,6 +14,11 @@ import struct
 import sys
 import tempfile
 
+# Скрипт лежит в tools/, а пакет и данные — в корне репозитория.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
+
 from vsf_tool.codec import VsfFile, Record
 from vsf_tool.cli import main as cli_main
 
@@ -117,3 +122,4 @@ def main():
 
 if __name__ == '__main__':
     raise SystemExit(main())
+

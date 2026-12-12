@@ -39,8 +39,10 @@ d.text((38, 202), 'распаковка, подождите…', font=font(15), 
 d.rectangle([38, 232, W - 38, 238], outline=(60, 78, 100))
 d.rectangle([38, 232, 38 + int((W - 76) * 0.35), 238], fill=ACC)
 
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'splash.png')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+out = os.path.join(ROOT, 'assets', 'splash.png')
 os.makedirs(os.path.dirname(out), exist_ok=True)
 img.save(out)
 print('splash:', out, img.size)
+
 

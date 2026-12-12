@@ -139,16 +139,16 @@ v0 = v1 = 0
 python -m vsf_tool gui
 
 # проверки
-python -m unittest discover -s tests -v   # 17 тестов без файлов устройства
-python selftest.py                        # round-trip на реальных дампах
-python gui_smoke.py file.vsf              # автопрогон GUI
+python -m unittest discover -s tests -v   # 25 тестов, файлы устройства не нужны
+python tools\selftest.py                  # round-trip на реальных дампах
+python tools\gui_smoke.py file.vsf        # автопрогон GUI
 
 # exe: PyInstaller скачается в build\pylib, pip не нужен
-pwsh -File build_exe.ps1
+pwsh -File tools\build_exe.ps1
 ```
 
-Получается `dist\VegaSettings.exe` (onefile), `dist\VegaSettingsPortable\`
-(onedir) и `dist\vsf.exe` (консольный).
+Получается `dist\VegaSettings\VegaSettings.exe` (GUI) и `dist\vsf\vsf.exe`
+(консольный). Однофайловый вариант: `pwsh -File tools\build_exe.ps1 -Onefile`.
 
 Подробности, ручная сборка без наших скриптов, требования и разбор типичных
 ошибок — **[docs/BUILD.md](docs/BUILD.md)**. Зависимости сборки зафиксированы в
@@ -171,6 +171,9 @@ pwsh -File build_exe.ps1
 
 [MIT](LICENSE). Проект не связан с производителем телематики Vega; работа с
 файлами — на ваш риск.
+
+
+
 
 
 

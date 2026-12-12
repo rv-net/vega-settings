@@ -4,7 +4,10 @@
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Скрипт лежит в tools\, а пакет и docs\ — в корне репозитория.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(ROOT)
 from vsf_tool import names as N  # noqa: E402
 
 dst = os.path.join('docs', 'NAMES.md')
@@ -19,4 +22,5 @@ for rid in sorted(N.NAMES):
     lines.append(f'| {rid} | {N.NAMES[rid]} | {mark} |')
 open(dst, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print(f'{len(N.NAMES)} rows -> {os.path.abspath(dst)}')
+
 

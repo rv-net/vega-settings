@@ -32,7 +32,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Сборка
-        run: pwsh -File build_exe.ps1
+        run: pwsh -File tools/build_exe.ps1
 
       - name: Упаковать
         shell: pwsh
@@ -61,3 +61,4 @@ jobs:
             gh release create $tag --title "Vega Settings $tag" --notes "См. CHANGELOG.md"
           }
           gh release upload $tag "dist\VegaSettings-$v.zip" "dist\vsf-$v.zip" --clobber
+

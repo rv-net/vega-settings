@@ -2,7 +2,7 @@
 #
 #   pwsh -File make_screenshot.ps1 -Source sample.vsf
 #
-# Нужен запущенный dist\VegaSettings\VegaSettings.exe (то есть сначала build_exe.ps1).
+# Нужен запущенный dist\VegaSettings\VegaSettings.exe (то есть сначала tools\build_exe.ps1).
 # В кадр попадает только окно: документ обрезается по DWM extended frame bounds,
 # поэтому тень и панель задач не видны.
 param(
@@ -31,7 +31,8 @@ public class WinShot {
 '@
 Add-Type -AssemblyName System.Drawing
 
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$tools = Split-Path -Parent $MyInvocation.MyCommand.Path
+$here = Split-Path -Parent $tools
 Set-Location $here
 New-Item -ItemType Directory -Path 'docs' -Force | Out-Null
 
@@ -52,7 +53,7 @@ Write-Host "файл: $sample"
 
 $exe = Join-Path $here 'dist\VegaSettings\VegaSettings.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
-    Write-Host 'Сначала соберите exe:  pwsh -File build_exe.ps1'
+    Write-Host 'Сначала соберите exe:  pwsh -File tools\build_exe.ps1'
     exit 1
 }
 
@@ -84,3 +85,4 @@ $bmp.Dispose()
 Get-Process VegaSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Remove-Item 'shot.log', 'shot.err' -Force -ErrorAction SilentlyContinue
 Write-Host 'готово: docs\screenshot.png'
+

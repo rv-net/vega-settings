@@ -12,7 +12,10 @@ import time
 import urllib.request
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Скрипт лежит в tools\, а build\ — в корне репозитория.
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+os.chdir(HERE)
 WHEELS = os.path.join(HERE, 'build', 'wheels')
 PYLIB = os.path.join(HERE, 'build', 'pylib')
 os.makedirs(WHEELS, exist_ok=True)
@@ -105,3 +108,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
