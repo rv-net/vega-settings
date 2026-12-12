@@ -17,13 +17,17 @@ if (-not (Test-Path -LiteralPath (Join-Path $pylib 'PyInstaller'))) {
     if ($LASTEXITCODE -ne 0) { throw 'fetch_wheels.py failed' }
 }
 
-Write-Host 'Preparing splash and version resource ...'
-& python (Join-Path $PSScriptRoot 'make_splash.py')
+if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'assets\splash.png'))) {
+    Write-Host 'splash.png not found - generating it (needs Pillow) ...'
+    & python (Join-Path $PSScriptRoot 'make_splash.py')
+}
+Write-Host 'Preparing version resource ...'
+# splash is a committed asset: assets\splash.png (regenerate with make_splash.py if needed)
 & python (Join-Path $PSScriptRoot 'make_version_info.py')
 
 $env:PYTHONPATH = $pylib
 $dist = Join-Path $PSScriptRoot 'dist'
-$splash = Join-Path $PSScriptRoot 'build\splash.png'
+$splash = Join-Path $PSScriptRoot 'assets\splash.png'
 $verfile = Join-Path $PSScriptRoot 'build\version_info.txt'
 
 function Build-Exe {

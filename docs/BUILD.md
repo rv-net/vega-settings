@@ -18,8 +18,12 @@ pwsh -File build_exe.ps1
 1. скачает PyInstaller в `build\pylib` — через `fetch_wheels.py`, который берёт
    конкретные wheel-файлы по JSON API PyPI и распаковывает их. **pip не нужен**:
    в некоторых окружениях он зависает на разрешении зависимостей;
-2. нарисует заставку (`make_splash.py`) и ресурс версии (`make_version_info.py`);
+2. сгенерирует ресурс версии (`make_version_info.py`);
 3. соберёт три файла в `dist\`.
+
+Заставка — готовый файл `assets\splash.png` в репозитории, никаких
+зависимостей для сборки она не требует. Перерисовать её можно через
+`make_splash.py` (нужен Pillow).
 
 Если pip у вас работает нормально, можно поставить зависимости им:
 
@@ -95,3 +99,4 @@ git push origin main --tags
 | `UnicodeEncodeError` в служебных скриптах | stdout не UTF-8; все скрипты сборки печатают только ASCII, но сторонние — нет. Запустите `set PYTHONIOENCODING=utf-8` |
 | `fetch_wheels.py` не может достучаться до PyPI | нет сети; поставьте зависимости заранее через `pip install --target build\pylib -r requirements-build.txt` |
 | exe стартует и сразу закрывается | почти всегда `%TEMP%`: нет прав/места. Проверьте onedir-сборку |
+
