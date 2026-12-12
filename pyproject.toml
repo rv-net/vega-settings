@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vega-settings"
+description = "Просмотр, правка и сборка файлов настроек телематики Vega (*.vsf)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "rv-net" }]
+keywords = ["vega", "telematics", "vsf", "settings", "reverse-engineering"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Utilities",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/rv-net/vega-settings"
+Changelog = "https://github.com/rv-net/vega-settings/blob/main/CHANGELOG.md"
+
+[project.scripts]
+vsf-tool = "vsf_tool.cli:main"
+
+[tool.setuptools]
+packages = ["vsf_tool"]
+
+[tool.setuptools.dynamic]
+version = { attr = "vsf_tool.version.__version__" }

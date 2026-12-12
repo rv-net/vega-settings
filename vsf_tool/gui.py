@@ -1,0 +1,670 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Графический интерфейс vsf_tool (Tkinter).
+
+Запуск:  python -m vsf_tool gui [FILE]
+     или python vsf_gui.pyw [FILE]
+"""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from .codec import VsfFile, Record, HeaderPolicy, VsfError
+from .decode import describe, hexdump, setting_name, one_line
+from . import valuefmt
+from .version import __version__, APP_NAME, HOMEPAGE
+
+APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vsf'
+
+
+class ValueDialog(tk.Toplevel):
+    """Диалог правки значения одной записи."""
+
+    def __init__(self, master, record: Record):
+        super().__init__(master)
+        self.title(f'Правка: id={record.id}, subid={record.subid}')
+        self.resizable(True, False)
+        self.result: bytes | None = None
+        self.record = record
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill='both', expand=True)
+
+        nm = setting_name(record.id, marked=False)
+        if nm:
+            ttk.Label(body, text=nm, font=('Segoe UI', 10, 'bold')).grid(
+                row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
+
+        ttk.Label(body, text='Текущие данные (hex):').grid(row=1, column=0, sticky='w')
+        ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9)).grid(
+            row=1, column=1, columnspan=2, sticky='w', padx=8)
+
+        ttk.Label(body, text='Тип значения:').grid(row=2, column=0, sticky='w', pady=(10, 0))
+        self.kind = tk.StringVar(value='string')
+        kinds = ttk.Combobox(body, textvariable=self.kind, state='readonly',
+                             values=['string', 'int', 'u8', 'hex', 'float'], width=12)
+        kinds.grid(row=2, column=1, sticky='w', pady=(10, 0), padx=8)
+        kinds.bind('<<ComboboxSelected>>', lambda e: self._prefill())
+
+        ttk.Label(body, text='Значение:').grid(row=3, column=0, sticky='w', pady=(8, 0))
+        self.value = tk.StringVar()
+        entry = ttk.Entry(body, textvariable=self.value, width=48)
+        entry.grid(row=3, column=1, columnspan=2, sticky='we', pady=(8, 0), padx=8)
+
+        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
+        self.preview.grid(row=4, column=0, columnspan=3, sticky='w', pady=(8, 0))
+        self.value.trace_add('write', lambda *_: self._update_preview())
+
+        btns = ttk.Frame(body)
+        btns.grid(row=5, column=0, columnspan=3, sticky='e', pady=(14, 0))
+        ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
+        ttk.Button(btns, text='Сохранить', command=self._ok).pack(side='right')
+
+        self._prefill()
+        entry.focus_set()
+        self.transient(master)
+        self.grab_set()
+
+    def _prefill(self):
+        r, kind = self.record, self.kind.get()
+        self.value.set(valuefmt.to_text(kind, r.data))
+        self._update_preview()
+
+    def _encode(self):
+        try:
+            return valuefmt.encode(self.kind.get(), self.value.get())
+        except ValueError:
+            return None
+
+    def _update_preview(self):
+        data = self._encode()
+        if data is None:
+            self.preview.config(text='некорректное значение', foreground='#b00')
+        else:
+            self.preview.config(
+                text=f'будет записано: {data.hex(" ")}   ({len(data)} байт)',
+                foreground='#444')
+
+    def _ok(self):
+        data = self._encode()
+        if data is None:
+            messagebox.showerror('Ошибка', 'Не удалось разобрать значение', parent=self)
+            return
+        if not data:
+            messagebox.showerror('Ошибка', 'Пустое значение недопустимо', parent=self)
+            return
+        self.result = data
+        self.destroy()
+
+
+class NewRecordDialog(tk.Toplevel):
+    """Диалог добавления новой записи (id / subid / тип / значение)."""
+
+    def __init__(self, master, vsf: VsfFile, default_id: int | None = None):
+        super().__init__(master)
+        self.title('Добавить запись')
+        self.resizable(False, False)
+        self.result: Record | None = None
+        self.vsf = vsf
+
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill='both', expand=True)
+
+        ttk.Label(body, text='id настройки:').grid(row=0, column=0, sticky='w')
+        self.id_var = tk.StringVar(value=str(default_id) if default_id is not None else '')
+        e_id = ttk.Entry(body, textvariable=self.id_var, width=14)
+        e_id.grid(row=0, column=1, sticky='w', padx=8)
+        self.id_hint = ttk.Label(body, text='', foreground='#666')
+        self.id_hint.grid(row=0, column=2, sticky='w')
+
+        ttk.Label(body, text='subid:').grid(row=1, column=0, sticky='w', pady=(6, 0))
+        self.sub_var = tk.StringVar(value='0')
+        ttk.Entry(body, textvariable=self.sub_var, width=14).grid(
+            row=1, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='0…65535', foreground='#666').grid(
+            row=1, column=2, sticky='w', pady=(6, 0))
+
+        ttk.Label(body, text='Тип значения:').grid(row=2, column=0, sticky='w', pady=(10, 0))
+        self.kind = tk.StringVar(value='string')
+        ttk.Combobox(body, textvariable=self.kind, state='readonly',
+                     values=list(valuefmt.KINDS), width=12).grid(
+            row=2, column=1, sticky='w', padx=8, pady=(10, 0))
+
+        ttk.Label(body, text='Значение:').grid(row=3, column=0, sticky='w', pady=(8, 0))
+        self.value = tk.StringVar()
+        e_val = ttk.Entry(body, textvariable=self.value, width=48)
+        e_val.grid(row=3, column=1, columnspan=2, sticky='we', padx=8, pady=(8, 0))
+
+        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
+        self.preview.grid(row=4, column=0, columnspan=3, sticky='w', pady=(8, 0))
+
+        btns = ttk.Frame(body)
+        btns.grid(row=5, column=0, columnspan=3, sticky='e', pady=(14, 0))
+        ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
+        ttk.Button(btns, text='Добавить', command=self._ok).pack(side='right')
+
+        self.id_var.trace_add('write', lambda *_: self._update())
+        self.sub_var.trace_add('write', lambda *_: self._update())
+        self.kind.trace_add('write', lambda *_: self._update())
+        self.value.trace_add('write', lambda *_: self._update())
+
+        e_id.focus_set()
+        self.transient(master)
+        self.grab_set()
+        self._update()
+
+    def _parse_ids(self):
+        try:
+            rid = int(self.id_var.get(), 0)
+            sub = int(self.sub_var.get(), 0)
+        except ValueError:
+            return None
+        if not (0 <= rid <= 0xFFFF and 0 <= sub <= 0xFFFF):
+            return None
+        return rid, sub
+
+    def _update(self):
+        ids = self._parse_ids()
+        if ids is None:
+            self.id_hint.config(text='нужно целое 0…65535', foreground='#b00')
+            self.preview.config(text='')
+            return
+        rid, sub = ids
+        nm = setting_name(rid, marked=False)
+        self.id_hint.config(
+            text=nm or 'нет в таблице известных',
+            foreground='#444' if nm else '#b60')
+        try:
+            data = valuefmt.encode(self.kind.get(), self.value.get())
+        except ValueError as e:
+            self.preview.config(text=f'некорректное значение: {e}', foreground='#b00')
+            return
+        busy = self.vsf.get(rid, sub) is not None
+        mark = '  ВНИМАНИЕ: такая запись уже есть' if busy else ''
+        self.preview.config(
+            text=f'будет записано: {data.hex(" ")} ({len(data)} байт){mark}',
+            foreground='#b60' if busy else '#444')
+
+    def _ok(self):
+        ids = self._parse_ids()
+        if ids is None:
+            messagebox.showerror('Ошибка', 'id и subid должны быть целыми 0…65535', parent=self)
+            return
+        rid, sub = ids
+        try:
+            data = valuefmt.encode(self.kind.get(), self.value.get())
+        except ValueError as e:
+            messagebox.showerror('Ошибка', str(e), parent=self)
+            return
+        if not data:
+            messagebox.showerror('Ошибка', 'Пустое значение недопустимо', parent=self)
+            return
+        if self.vsf.get(rid, sub) is not None:
+            if not messagebox.askyesno('Запись уже есть',
+                                       f'id={rid} subid={sub} уже существует. Заменить?',
+                                       parent=self):
+                return
+        self.result = Record(rid, sub, data)
+        self.destroy()
+
+
+class App(ttk.Frame):
+    def __init__(self, master, path: str | None = None):
+        super().__init__(master)
+        self.master = master
+        self.vsf: VsfFile | None = None
+        self.path: str | None = None
+        self.dirty = False
+        self.current_block: int | None = None
+
+        master.title(APP_TITLE)
+        master.geometry('1320x780')
+        master.minsize(1000, 620)
+        self.pack(fill='both', expand=True)
+        self._build_menu()
+        self._build_toolbar()
+        self._build_body()
+        self._build_status()
+        if path:
+            self.open_file(path)
+
+    # ------------------------------------------------------------- UI
+    def _build_menu(self):
+        m = tk.Menu(self.master)
+        fm = tk.Menu(m, tearoff=0)
+        fm.add_command(label='Открыть…', accelerator='Ctrl+O', command=self.open_dialog)
+        fm.add_command(label='Сохранить', accelerator='Ctrl+S', command=self.save)
+        fm.add_command(label='Сохранить как…', command=self.save_as)
+        fm.add_separator()
+        fm.add_command(label='Экспорт в JSON…', command=self.export_json)
+        fm.add_command(label='Импорт из JSON…', command=self.import_json)
+        fm.add_separator()
+        fm.add_command(label='Выход', command=self.master.destroy)
+        m.add_cascade(label='Файл', menu=fm)
+
+        em = tk.Menu(m, tearoff=0)
+        em.add_command(label='Изменить значение…', accelerator='Enter',
+                       command=self.edit_selected)
+        em.add_command(label='Добавить запись…', command=self.add_record)
+        em.add_command(label='Удалить запись', accelerator='Del',
+                       command=self.delete_selected)
+        em.add_separator()
+        em.add_command(label='Показать hex-дамп', command=self.show_hex_selected)
+        m.add_cascade(label='Правка', menu=em)
+
+        hm = tk.Menu(m, tearoff=0)
+        hm.add_command(label='О программе', command=self.about)
+        m.add_cascade(label='Справка', menu=hm)
+        self.master.config(menu=m)
+        self.master.bind('<Control-o>', lambda e: self.open_dialog())
+        self.master.bind('<Control-s>', lambda e: self.save())
+
+    def _build_toolbar(self):
+        bar = ttk.Frame(self, padding=(8, 6))
+        bar.pack(fill='x')
+        ttk.Button(bar, text='Открыть', command=self.open_dialog).pack(side='left')
+        ttk.Button(bar, text='Сохранить', command=self.save).pack(side='left', padx=4)
+        ttk.Button(bar, text='Сохранить как…', command=self.save_as).pack(side='left')
+        ttk.Separator(bar, orient='vertical').pack(side='left', fill='y', padx=10)
+        ttk.Button(bar, text='Изменить значение…', command=self.edit_selected).pack(side='left')
+        ttk.Button(bar, text='Добавить…', command=self.add_record).pack(side='left', padx=(4, 0))
+        ttk.Button(bar, text='Удалить', command=self.delete_selected).pack(side='left', padx=4)
+        ttk.Separator(bar, orient='vertical').pack(side='left', fill='y', padx=10)
+        ttk.Button(bar, text='CSV…', command=self.export_csv).pack(side='left')
+        ttk.Button(bar, text='JSON…', command=self.export_json).pack(side='left', padx=4)
+
+        ttk.Label(bar, text='Поиск:').pack(side='left', padx=(16, 4))
+        self.search = tk.StringVar()
+        ent = ttk.Entry(bar, textvariable=self.search, width=22)
+        ent.pack(side='left')
+        ent.bind('<Return>', lambda e: self.do_search())
+        ttk.Button(bar, text='Найти', command=self.do_search).pack(side='left', padx=4)
+
+    def _build_body(self):
+        pane = ttk.PanedWindow(self, orient='horizontal')
+        pane.pack(fill='both', expand=True, padx=8, pady=(0, 4))
+
+        # --- блоки
+        left = ttk.Frame(pane)
+        ttk.Label(left, text='Настройки (id)', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
+        self.tree_blocks = ttk.Treeview(left, columns=('n', 'name'), show='tree headings',
+                                        selectmode='browse')
+        self.tree_blocks.heading('#0', text='id')
+        self.tree_blocks.column('#0', width=60, stretch=False)
+        self.tree_blocks.heading('n', text='зап.')
+        self.tree_blocks.column('n', width=50, stretch=False, anchor='e')
+        self.tree_blocks.heading('name', text='название')
+        self.tree_blocks.column('name', width=300)
+        sb = ttk.Scrollbar(left, orient='vertical', command=self.tree_blocks.yview)
+        self.tree_blocks.configure(yscrollcommand=sb.set)
+        self.tree_blocks.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        self.tree_blocks.bind('<<TreeviewSelect>>', lambda e: self.on_block_select())
+        pane.add(left, weight=1)
+
+        # --- записи блока
+        mid = ttk.Frame(pane)
+        ttk.Label(mid, text='Записи', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
+        self.tree_recs = ttk.Treeview(mid, columns=('sub', 'size', 'val'), show='headings',
+                                      selectmode='browse')
+        self.tree_recs.heading('sub', text='subid')
+        self.tree_recs.column('sub', width=60, stretch=False, anchor='e')
+        self.tree_recs.heading('size', text='байт')
+        self.tree_recs.column('size', width=55, stretch=False, anchor='e')
+        self.tree_recs.heading('val', text='значение')
+        self.tree_recs.column('val', width=330)
+        sb2 = ttk.Scrollbar(mid, orient='vertical', command=self.tree_recs.yview)
+        self.tree_recs.configure(yscrollcommand=sb2.set)
+        self.tree_recs.pack(side='left', fill='both', expand=True)
+        sb2.pack(side='right', fill='y')
+        self.tree_recs.bind('<<TreeviewSelect>>', lambda e: self.on_record_select())
+        self.tree_recs.bind('<Double-1>', lambda e: self.edit_selected())
+        self.tree_recs.bind('<Return>', lambda e: self.edit_selected())
+        self.tree_recs.bind('<Delete>', lambda e: self.delete_selected())
+        pane.add(mid, weight=1)
+
+        # --- детали
+        right = ttk.Frame(pane)
+        ttk.Label(right, text='Декодирование', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
+        self.detail = tk.Text(right, height=9, wrap='none', font=('Consolas', 9))
+        self.detail.pack(fill='both', expand=True)
+        ttk.Label(right, text='Hex-дамп', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
+        self.hexbox = tk.Text(right, height=10, wrap='none', font=('Consolas', 9))
+        self.hexbox.pack(fill='both', expand=True)
+        pane.add(right, weight=2)
+
+    def _build_status(self):
+        bar = ttk.Frame(self, padding=(8, 4))
+        bar.pack(fill='x')
+        self.status = tk.StringVar(value='Файл не открыт')
+        ttk.Label(bar, textvariable=self.status, anchor='w').pack(fill='x')
+
+    # ------------------------------------------------------------- файлы
+    def open_dialog(self):
+        path = filedialog.askopenfilename(
+            title='Открыть файл настроек',
+            filetypes=[('Настройки Vega', '*.vsf'), ('Все файлы', '*.*')])
+        if path:
+            self.open_file(path)
+
+    def open_file(self, path: str):
+        try:
+            self.vsf = VsfFile.load(path)
+        except (VsfError, OSError) as e:
+            messagebox.showerror('Ошибка', f'Не удалось открыть файл:\n{e}')
+            return
+        self.path = path
+        self.dirty = False
+        self.master.title(f'{os.path.basename(path)} — {APP_TITLE}')
+        self.refresh_all()
+
+    def refresh_all(self):
+        self.refresh_blocks()
+        self.tree_recs.delete(*self.tree_recs.get_children())
+        self.detail.delete('1.0', 'end')
+        self.hexbox.delete('1.0', 'end')
+        if not self.vsf:
+            self.status.set('Файл не открыт')
+            return
+        st = self.vsf.stats()
+        problems = self.vsf.validate()
+        state = 'OK' if not problems else 'ПРОБЛЕМЫ: ' + '; '.join(problems)
+        sig = 'подпись верна' if st['signature_ok'] else 'ПОДПИСЬ НЕ ВЕРНА'
+        self.status.set(
+            f'{os.path.basename(self.path)}   |   записей {st["records"]}, блоков {st["blocks"]}, '
+            f'непустых {st["non_empty"]}   |   {sig}   |   версия {st["version"]}   |   {state}')
+        # сразу показать первый блок с данными
+        kids = self.tree_blocks.get_children()
+        if kids:
+            self.tree_blocks.selection_set(kids[0])
+            self.tree_blocks.see(kids[0])
+            self.on_block_select()
+
+    def refresh_blocks(self):
+        self.tree_blocks.delete(*self.tree_blocks.get_children())
+        if not self.vsf:
+            return
+        for rid, recs in self.vsf.blocks().items():
+            name = setting_name(rid, marked=False) or ''
+            self.tree_blocks.insert('', 'end', iid=str(rid), text=str(rid),
+                                    values=(len(recs), name))
+
+    # ------------------------------------------------------------- выбор
+    def on_block_select(self):
+        sel = self.tree_blocks.selection()
+        if not sel or not self.vsf:
+            return
+        rid = int(sel[0])
+        self.current_block = rid
+        self.tree_recs.delete(*self.tree_recs.get_children())
+        for r in self.vsf.find(rid):
+            self.tree_recs.insert('', 'end', iid=f'{r.id}:{r.subid}',
+                                  values=(r.subid, r.size, one_line(r, 70)))
+        # сразу показать первую запись блока
+        kids = self.tree_recs.get_children()
+        if kids:
+            self.tree_recs.selection_set(kids[0])
+            self.on_record_select()
+
+    def on_record_select(self):
+        rec = self.selected_record()
+        if rec is None:
+            return
+        self.detail.delete('1.0', 'end')
+        info = describe(rec)
+        self.detail.insert('end', f'id={rec.id}  subid={rec.subid}  размер={rec.size}\n')
+        nm = setting_name(rec.id)
+        if nm:
+            self.detail.insert('end', f'настройка: {nm}\n')
+        if info['fields']:
+            for f in info['fields']:
+                note = f'   ({f["note"]})' if f['note'] else ''
+                self.detail.insert('end', f'  {f["name"]}: {f["value"]}{note}\n')
+        else:
+            self.detail.insert('end', f'  данные: {rec.data.hex(" ")}\n')
+        self.hexbox.delete('1.0', 'end')
+        self.hexbox.insert('end', '\n'.join(hexdump(rec.data)))
+
+    def show_hex_selected(self):
+        self.on_record_select()
+
+    def selected_record(self) -> Record | None:
+        sel = self.tree_recs.selection()
+        if not sel or not self.vsf:
+            return None
+        rid, sub = sel[0].split(':')
+        return self.vsf.get(int(rid), int(sub))
+
+    # ------------------------------------------------------------- добавление
+    def select_record(self, rid: int, sub: int):
+        """Выделить запись id/subid в обеих таблицах."""
+        try:
+            self.tree_blocks.selection_set(str(rid))
+            self.tree_blocks.see(str(rid))
+        except tk.TclError:
+            return
+        self.on_block_select()
+        iid = f'{rid}:{sub}'
+        if self.tree_recs.exists(iid):
+            self.tree_recs.selection_set(iid)
+            self.tree_recs.see(iid)
+            self.on_record_select()
+
+    def add_record(self):
+        if not self.vsf:
+            messagebox.showinfo('Добавить', 'Сначала откройте файл', parent=self.master)
+            return
+        dlg = NewRecordDialog(self.master, self.vsf, self.current_block)
+        self.master.wait_window(dlg)
+        if dlg.result is None:
+            return
+        rec = dlg.result
+        self.vsf.add(rec)
+        self.dirty = True
+        self.refresh_all()
+        self.select_record(rec.id, rec.subid)
+        self.status.set(
+            f'{os.path.basename(self.path or "—")}   |   добавлена запись '
+            f'id={rec.id} subid={rec.subid}   |   [изменено, не сохранено]')
+
+    def delete_selected(self):
+        rec = self.selected_record()
+        if rec is None:
+            messagebox.showinfo('Удалить', 'Сначала выберите запись', parent=self.master)
+            return
+        nm = setting_name(rec.id, marked=False)
+        if not messagebox.askyesno(
+                'Удалить запись',
+                f'Удалить запись id={rec.id}, subid={rec.subid}'
+                f'{" (" + nm + ")" if nm else ""}?\n\n'
+                'Файл будет изменён (подпись пересчитается при сохранении).',
+                parent=self.master):
+            return
+        self.vsf.remove(rec.id, rec.subid)
+        self.dirty = True
+        self.refresh_all()
+        self.status.set(f'{os.path.basename(self.path or "—")}   |   '
+                        f'удалена запись id={rec.id} subid={rec.subid}   |   [изменено, не сохранено]')
+
+    # ------------------------------------------------------------- правка
+    def edit_selected(self):
+        rec = self.selected_record()
+        if rec is None:
+            messagebox.showinfo('Правка', 'Сначала выберите запись', parent=self.master)
+            return
+        dlg = ValueDialog(self.master, rec)
+        self.master.wait_window(dlg)
+        if dlg.result is None:
+            return
+        self.vsf.add(Record(rec.id, rec.subid, dlg.result))
+        self.dirty = True
+        self.refresh_all()
+        self.select_record(rec.id, rec.subid)
+        self.status.set(f'{os.path.basename(self.path or "—")}   |   '
+                        f'изменена запись id={rec.id} subid={rec.subid}   |   [изменено, не сохранено]')
+
+    # ------------------------------------------------------------- сохранение
+    def save(self):
+        if not self.vsf:
+            return
+        if not self.path:
+            return self.save_as()
+        try:
+            self.vsf.save(self.path)
+        except (OSError, VsfError) as e:
+            messagebox.showerror('Ошибка', f'Не удалось сохранить:\n{e}')
+            return
+        self.dirty = False
+        self.status.set(self.status.get().split('   |   [')[0] + '   |   сохранено')
+
+    def save_as(self):
+        if not self.vsf:
+            return
+        path = filedialog.asksaveasfilename(
+            title='Сохранить файл настроек', defaultextension='.vsf',
+            initialfile=os.path.basename(self.path or 'settings.vsf'),
+            filetypes=[('Настройки Vega', '*.vsf'), ('Все файлы', '*.*')])
+        if not path:
+            return
+        try:
+            self.vsf.save(path)
+        except (OSError, VsfError) as e:
+            messagebox.showerror('Ошибка', f'Не удалось сохранить:\n{e}')
+            return
+        self.path = path
+        self.dirty = False
+        self.master.title(f'{os.path.basename(path)} — {APP_TITLE}')
+
+    def export_csv(self):
+        if not self.vsf:
+            return
+        path = filedialog.asksaveasfilename(
+            title='Экспорт в CSV', defaultextension='.csv',
+            filetypes=[('CSV', '*.csv'), ('Все файлы', '*.*')])
+        if not path:
+            return
+        import csv
+        with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+            w = csv.writer(f, delimiter=';')
+            w.writerow(['id', 'name', 'subid', 'size', 'hex', 'value'])
+            for r in self.vsf.records:
+                w.writerow([r.id, setting_name(r.id, False), r.subid, r.size,
+                            r.data.hex(' '), one_line(r, 120)])
+        messagebox.showinfo('Готово', f'CSV сохранён:\n{path}')
+
+    def export_json(self):
+        if not self.vsf:
+            return
+        path = filedialog.asksaveasfilename(
+            title='Экспорт модели в JSON', defaultextension='.json',
+            filetypes=[('JSON', '*.json'), ('Все файлы', '*.*')])
+        if not path:
+            return
+        model = {
+            'format': 'vega-vsf',
+            'signature': self.vsf.signature.hex(),
+            'version': self.vsf.version,
+            'magic': self.vsf.magic.decode('latin-1'),
+            'trailing': self.vsf.trailing.hex(),
+            'records': [{'id': r.id, 'subid': r.subid,
+                         'name': setting_name(r.id, False),
+                         'size': r.size, 'data_hex': r.data.hex(),
+                         'decoded': describe(r)['fields']} for r in self.vsf.records],
+        }
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(model, f, ensure_ascii=False, indent=1)
+        messagebox.showinfo('Готово', f'JSON сохранён:\n{path}')
+
+    def import_json(self):
+        path = filedialog.askopenfilename(
+            title='Импорт модели из JSON',
+            filetypes=[('JSON', '*.json'), ('Все файлы', '*.*')])
+        if not path:
+            return
+        try:
+            with open(path, encoding='utf-8') as f:
+                model = json.load(f)
+            recs = [Record(int(r['id']), int(r['subid']), bytes.fromhex(r['data_hex']))
+                    for r in model['records']]
+            self.vsf = VsfFile(recs,
+                               bytes.fromhex(model.get('signature', '00' * 8)),
+                               int(model.get('version', 92)),
+                               trailing=bytes.fromhex(model.get('trailing', '')))
+        except (OSError, ValueError, KeyError, VsfError) as e:
+            messagebox.showerror('Ошибка', f'Не удалось загрузить JSON:\n{e}')
+            return
+        self.path = None
+        self.dirty = True
+        self.master.title(f'{os.path.basename(path)} (модель) — {APP_TITLE}')
+        self.refresh_all()
+
+    # ------------------------------------------------------------- поиск
+    def do_search(self):
+        if not self.vsf:
+            return
+        q = self.search.get().strip().lower()
+        if not q:
+            return
+        needle = q.encode('cp1251', 'replace')
+        for r in self.vsf.records:
+            if needle in r.data.lower() or q in str(r.id) or q in setting_name(r.id, False).lower():
+                self.tree_blocks.selection_set(str(r.id))
+                self.tree_blocks.see(str(r.id))
+                self.on_block_select()
+                self.tree_recs.selection_set(f'{r.id}:{r.subid}')
+                self.tree_recs.see(f'{r.id}:{r.subid}')
+                self.on_record_select()
+                return
+        messagebox.showinfo('Поиск', f'Не найдено: {self.search.get()}')
+
+    def about(self):
+        messagebox.showinfo(
+            f'О программе — {APP_NAME} {__version__}',
+            f'{APP_NAME} {__version__}\n'
+            'Просмотр, декодирование и кодирование файлов настроек Vega (*.vsf)\n\n'
+            'Формат: заголовок 24 байта + записи [u16 id][u16 subid][u16 size][data].\n'
+            'Первые 8 байт — подпись: TEA-CBC-MAC по всему остальному содержимому. '
+            'Она пересчитывается при каждом сохранении, поэтому изменённые файлы '
+            'остаются валидными.\n\n'
+            'Названия настроек восстановлены из Vega MT Configurator 1.28.46.\n'
+            'Лицензия MIT.\n'
+            f'{HOMEPAGE}')
+
+
+def _close_splash():
+    """Закрыть заставку PyInstaller (--splash), если она реально есть.
+
+    Импортировать pyi_splash можно только когда бинарник собран с --splash:
+    иначе модуль при импорте пытается обратиться к переменной окружения
+    _PYI_SPLASH_IPC и падает (в оконной сборке это убивает процесс).
+    """
+    if '_PYI_SPLASH_IPC' not in os.environ:
+        return
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass
+
+
+def run(path: str | None = None):
+    root = tk.Tk()
+    try:
+        style = ttk.Style(root)
+        if 'vista' in style.theme_names():
+            style.theme_use('vista')
+    except Exception:
+        pass
+    App(root, path)
+    root.update_idletasks()
+    _close_splash()
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    run(sys.argv[1] if len(sys.argv) > 1 else None)

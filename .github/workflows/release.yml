@@ -1,0 +1,55 @@
+name: release
+
+# Собирает exe и прикладывает их к релизу при пуше тега vX.Y.Z
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Проверки
+        run: |
+          python selftest.py --help
+          python -c "import vsf_tool; print(vsf_tool.__version__)"
+
+      - name: Сборка exe
+        run: pwsh -File build_exe.ps1
+
+      - name: Упаковать портативную сборку
+        shell: pwsh
+        run: |
+          $ver = (python -c "import vsf_tool.version as v; print(v.__version__)")
+          Compress-Archive -Path 'dist\VegaSettingsPortable\*' -DestinationPath "dist\VegaSettingsPortable-$ver.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: |
+            dist/VegaSettings.exe
+            dist/vsf.exe
+            dist/VegaSettingsPortable-*.zip
+
+      - name: Приложить к релизу
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Vega Settings $tag" --notes "См. CHANGELOG.md"
+          }
+          gh release upload $tag dist/VegaSettings.exe dist/vsf.exe dist/VegaSettingsPortable-*.zip --clobber

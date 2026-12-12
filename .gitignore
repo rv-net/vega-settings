@@ -1,0 +1,20 @@
+# дампы настроек — это данные устройства, в репозиторий не попадают
+*.vsf
+_demo/
+
+# сборка
+build/
+dist/
+*.spec
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# рабочие файлы (в корне; docs/screenshot.png нужен в репозитории)
+/*.log
+/screenshot*.png
+/*.tmp
