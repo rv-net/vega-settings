@@ -521,9 +521,36 @@ class ValueDialog(tk.Toplevel):
             var.set(new)
             entry.icursor(min(place, len(new)))
             return 'break'
+        def step(event, direction):
+            text = var.get()
+            entry.icursor(self._step_byte(text, entry.index('insert'), direction))
+            return 'break'
+
         entry.bind('<KeyPress>', on_key)
         entry.bind('<Insert>', lambda e: (self._toggle_insert(), 'break')[1])
+        entry.bind('<Left>', lambda e: step(e, -1))
+        entry.bind('<Right>', lambda e: step(e, 1))
+        entry.bind('<Home>', lambda e: (entry.icursor(0), 'break')[1])
+        entry.bind('<End>', lambda e: (entry.icursor(len(var.get())), 'break')[1])
         return entry
+
+    @staticmethod
+    def _byte_pos(text: str, byte: int) -> int:
+        """Начало байта с номером byte в строке «xx xx xx»."""
+        if not text:
+            return 0
+        return min(byte * 3, len(text) - 1)
+
+    @classmethod
+    def _step_byte(cls, text: str, pos: int, direction: int) -> int:
+        """Куда поставить курсор при переходе на байт вперёд или назад."""
+        if not text:
+            return 0
+        index = sum(1 for c in text[:pos] if c != ' ')
+        byte = index // 2
+        last = (len([c for c in text if c != ' ']) - 1) // 2
+        target = max(0, min(byte + direction, last))
+        return cls._byte_pos(text, target)
 
     def _toggle_insert(self):
         """Переключить режим ввода и показать его в форме."""
