@@ -86,6 +86,11 @@ class ValueDialog(tk.Toplevel):
         elif record.id == 4001 and record.size == 50:
             self.special = 'scenario'
 
+        self._undo_stack = []
+        self._undo_prev = {}
+        self._undo_guard = False
+        self.bind('<Control-z>', lambda e: (self.undo(), 'break')[1])
+
         style = ttk.Style(self)
         style.configure('Changed.TEntry', foreground='#1a7f37')
 
@@ -183,6 +188,7 @@ class ValueDialog(tk.Toplevel):
 
         self._error = ''
         for var in (self.addr1, self.addr2, self.period, self.proto):
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -309,6 +315,7 @@ class ValueDialog(tk.Toplevel):
 
         self._error = ''
         for var in (self.on_flag, self.period_3004, self.f2, self.f3):
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -387,6 +394,7 @@ class ValueDialog(tk.Toplevel):
         self._error = ''
         for var in [self.sc_match, self.sc_on, self.sc_on_s, self.sc_off,
                     self.sc_off_s, self.sc_slot] + [v for t in self.sc_cond for v in t]:
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -470,6 +478,37 @@ class ValueDialog(tk.Toplevel):
             body = text[1:] if text.startswith('-') else text
             return all(ch.isdigit() or ch in '.,' for ch in body)
         return self._attach(entry, check)
+
+    def _track_undo(self, var):
+        """Запоминать предыдущее значение поля, чтобы Ctrl+Z возвращал его."""
+        key = id(var)
+        self._undo_prev[key] = var.get()
+
+        def on_change(*_):
+            if self._undo_guard:
+                return
+            old = self._undo_prev.get(key)
+            new = var.get()
+            if old == new:
+                return
+            self._undo_stack.append((var, old))
+            if len(self._undo_stack) > 200:
+                self._undo_stack.pop(0)
+            self._undo_prev[key] = new
+
+        var.trace_add('write', on_change)
+
+    def undo(self):
+        """Вернуть последнее изменённое поле к прежнему значению."""
+        if not self._undo_stack:
+            return
+        var, old = self._undo_stack.pop()
+        self._undo_guard = True
+        try:
+            var.set(old)
+            self._undo_prev[id(var)] = old
+        finally:
+            self._undo_guard = False
 
     def _mark_changed(self, entry, var, original: str):
         """Красить поле, пока его значение отличается от исходного."""
@@ -688,6 +727,7 @@ class ValueDialog(tk.Toplevel):
         self._error = ''
         for var in [self.cs_name, self.cs_type, self.cs_repeat, self.cs_chain] + \
                 [v for row_vars in self.cs_rows for v in row_vars]:
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -850,6 +890,7 @@ class ValueDialog(tk.Toplevel):
         self._error = ''
         for var in (self.rec_type, self.can_on, self.data_type, self.pid,
                     self.can_name, self.can_i32, self.coef):
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -918,6 +959,7 @@ class ValueDialog(tk.Toplevel):
 
         self._error = ''
         for var in (self.lat, self.lon, self.radius):
+            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
