@@ -549,6 +549,12 @@ class App(ttk.Frame):
         self.master = master
         self.vsf: VsfFile | None = None
         self.path: str | None = None
+        # сортировка и фильтр по результатам поиска
+        self._sort_blocks = {'col': None, 'rev': False}
+        self._sort_recs = {'col': None, 'rev': False}
+        self._filter_ids: set[int] | None = None
+        self._matches: list[tuple[int, int]] = []
+        self._match_pos = 0
         self.dirty = False
         self.current_block: int | None = None
 
@@ -614,6 +620,10 @@ class App(ttk.Frame):
         ent.pack(side='left')
         ent.bind('<Return>', lambda e: self.do_search())
         ttk.Button(bar, text='Найти', command=self.do_search).pack(side='left', padx=4)
+        ttk.Button(bar, text='Далее', command=self.search_next).pack(side='left')
+        ttk.Button(bar, text='Сбросить', command=self.reset_search).pack(side='left', padx=4)
+        ent.bind('<Escape>', lambda e: self.reset_search())
+        self.master.bind('<F3>', lambda e: self.search_next())
 
     def _build_body(self):
         pane = ttk.PanedWindow(self, orient='horizontal')
@@ -624,11 +634,14 @@ class App(ttk.Frame):
         ttk.Label(left, text='Настройки (id)', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
         self.tree_blocks = ttk.Treeview(left, columns=('n', 'name'), show='tree headings',
                                         selectmode='browse')
-        self.tree_blocks.heading('#0', text='id')
+        self.tree_blocks.heading('#0', text='id',
+                                 command=lambda: self.sort_blocks('id'))
         self.tree_blocks.column('#0', width=60, stretch=False)
-        self.tree_blocks.heading('n', text='зап.')
+        self.tree_blocks.heading('n', text='зап.',
+                                 command=lambda: self.sort_blocks('n'))
         self.tree_blocks.column('n', width=50, stretch=False, anchor='e')
-        self.tree_blocks.heading('name', text='название')
+        self.tree_blocks.heading('name', text='название',
+                                 command=lambda: self.sort_blocks('name'))
         self.tree_blocks.column('name', width=300)
         sb = ttk.Scrollbar(left, orient='vertical', command=self.tree_blocks.yview)
         self.tree_blocks.configure(yscrollcommand=sb.set)
@@ -642,11 +655,14 @@ class App(ttk.Frame):
         ttk.Label(mid, text='Записи', font=('Segoe UI', 9, 'bold')).pack(anchor='w')
         self.tree_recs = ttk.Treeview(mid, columns=('sub', 'size', 'val'), show='headings',
                                       selectmode='browse')
-        self.tree_recs.heading('sub', text='subid')
+        self.tree_recs.heading('sub', text='subid',
+                               command=lambda: self.sort_recs('sub'))
         self.tree_recs.column('sub', width=60, stretch=False, anchor='e')
-        self.tree_recs.heading('size', text='байт')
+        self.tree_recs.heading('size', text='байт',
+                               command=lambda: self.sort_recs('size'))
         self.tree_recs.column('size', width=55, stretch=False, anchor='e')
-        self.tree_recs.heading('val', text='значение')
+        self.tree_recs.heading('val', text='значение',
+                               command=lambda: self.sort_recs('val'))
         self.tree_recs.column('val', width=330)
         sb2 = ttk.Scrollbar(mid, orient='vertical', command=self.tree_recs.yview)
         self.tree_recs.configure(yscrollcommand=sb2.set)
@@ -701,13 +717,7 @@ class App(ttk.Frame):
         if not self.vsf:
             self.status.set('Файл не открыт')
             return
-        st = self.vsf.stats()
-        problems = self.vsf.validate()
-        state = 'OK' if not problems else 'ПРОБЛЕМЫ: ' + '; '.join(problems)
-        sig = 'подпись верна' if st['signature_ok'] else 'ПОДПИСЬ НЕ ВЕРНА'
-        self.status.set(
-            f'{os.path.basename(self.path)}   |   записей {st["records"]}, блоков {st["blocks"]}, '
-            f'непустых {st["non_empty"]}   |   {sig}   |   версия {st["version"]}   |   {state}')
+        self.status.set(self._status_line())
         # сразу показать первый блок с данными
         kids = self.tree_blocks.get_children()
         if kids:
@@ -715,14 +725,61 @@ class App(ttk.Frame):
             self.tree_blocks.see(kids[0])
             self.on_block_select()
 
+    def _status_line(self) -> str:
+        if not self.vsf:
+            return 'Файл не открыт'
+        st = self.vsf.stats()
+        problems = self.vsf.validate()
+        state = 'OK' if not problems else 'ПРОБЛЕМЫ: ' + '; '.join(problems)
+        sig = 'подпись верна' if st['signature_ok'] else 'ПОДПИСЬ НЕ ВЕРНА'
+        return (f'{os.path.basename(self.path)}   |   записей {st["records"]}, '
+                f'блоков {st["blocks"]}, непустых {st["non_empty"]}   |   '
+                f'{sig}   |   версия {st["version"]}   |   {state}')
+
     def refresh_blocks(self):
         self.tree_blocks.delete(*self.tree_blocks.get_children())
         if not self.vsf:
             return
+        rows = []
         for rid, recs in self.vsf.blocks().items():
-            name = setting_name(rid, marked=False) or ''
+            if self._filter_ids is not None and rid not in self._filter_ids:
+                continue
+            rows.append((rid, len(recs), setting_name(rid, marked=False) or ''))
+
+        col, rev = self._sort_blocks['col'], self._sort_blocks['rev']
+        if col == 'id':
+            rows.sort(key=lambda r: r[0], reverse=rev)
+        elif col == 'n':
+            rows.sort(key=lambda r: (r[1], r[0]), reverse=rev)
+        elif col == 'name':
+            rows.sort(key=lambda r: (r[2].lower(), r[0]), reverse=rev)
+
+        for rid, count, name in rows:
             self.tree_blocks.insert('', 'end', iid=str(rid), text=str(rid),
-                                    values=(len(recs), name))
+                                    values=(count, name))
+        self._mark_heading(self.tree_blocks, {'id': '#0', 'n': 'n', 'name': 'name'},
+                           col, rev)
+
+    @staticmethod
+    def _mark_heading(tree, columns: dict, col: str | None, rev: bool):
+        """Показать стрелку у колонки, по которой отсортировано."""
+        arrow = ' ▼' if rev else ' ▲'
+        for key, name in columns.items():
+            base = {'id': 'id', 'n': 'зап.', 'name': 'название',
+                    'sub': 'subid', 'size': 'байт', 'val': 'значение'}.get(key, key)
+            tree.heading(name, text=base + (arrow if key == col else ''))
+
+    def sort_blocks(self, col: str):
+        rev = self._sort_blocks['rev']
+        rev = not rev if self._sort_blocks['col'] == col else False
+        self._sort_blocks = {'col': col, 'rev': rev}
+        self.refresh_blocks()
+
+    def sort_recs(self, col: str):
+        rev = self._sort_recs['rev']
+        rev = not rev if self._sort_recs['col'] == col else False
+        self._sort_recs = {'col': col, 'rev': rev}
+        self.on_block_select()
 
     # ------------------------------------------------------------- выбор
     def on_block_select(self):
@@ -732,9 +789,19 @@ class App(ttk.Frame):
         rid = int(sel[0])
         self.current_block = rid
         self.tree_recs.delete(*self.tree_recs.get_children())
-        for r in self.vsf.find(rid):
+        rows = [(r.subid, r.size, one_line(r, 70), r) for r in self.vsf.find(rid)]
+        col, rev = self._sort_recs['col'], self._sort_recs['rev']
+        if col == 'sub':
+            rows.sort(key=lambda x: x[0], reverse=rev)
+        elif col == 'size':
+            rows.sort(key=lambda x: (x[1], x[0]), reverse=rev)
+        elif col == 'val':
+            rows.sort(key=lambda x: (x[2].lower(), x[0]), reverse=rev)
+        for sub, size, text, r in rows:
             self.tree_recs.insert('', 'end', iid=f'{r.id}:{r.subid}',
-                                  values=(r.subid, r.size, one_line(r, 70)))
+                                  values=(sub, size, text))
+        self._mark_heading(self.tree_recs, {'sub': 'sub', 'size': 'size',
+                                            'val': 'val'}, col, rev)
         # сразу показать первую запись блока
         kids = self.tree_recs.get_children()
         if kids:
@@ -953,23 +1020,69 @@ class App(ttk.Frame):
         self.refresh_all()
 
     # ------------------------------------------------------------- поиск
+    def _search_matches(self, query: str) -> list[tuple[int, int]]:
+        """Все записи, где запрос встречается в значении, имени, id или hex."""
+        ql = query.lower()
+        needle = query.encode('cp1251', 'replace').lower()
+        found = []
+        for r in self.vsf.records:
+            parts = [str(r.id), str(r.subid),
+                     (setting_name(r.id, False) or '').lower(),
+                     one_line(r, 200).lower(),
+                     r.data.hex(' ')]
+            # расшифрованные поля: там названия протоколов, систем GNSS и т. п.
+            info = describe(r)
+            for f in info['fields']:
+                parts.append(f'{f["name"]} {f["value"]} {f["note"]}'.lower())
+            hay = ' '.join(parts)
+            if ql in hay or (needle and needle in r.data.lower()):
+                found.append((r.id, r.subid))
+        return found
+
     def do_search(self):
         if not self.vsf:
             return
-        q = self.search.get().strip().lower()
+        q = self.search.get().strip()
         if not q:
+            return self.reset_search()
+        self._matches = self._search_matches(q)
+        self._match_pos = 0
+        if not self._matches:
+            self._filter_ids = set()
+            self.refresh_blocks()
+            self.status.set(f'Поиск «{q}»: ничего не найдено')
             return
-        needle = q.encode('cp1251', 'replace')
-        for r in self.vsf.records:
-            if needle in r.data.lower() or q in str(r.id) or q in setting_name(r.id, False).lower():
-                self.tree_blocks.selection_set(str(r.id))
-                self.tree_blocks.see(str(r.id))
-                self.on_block_select()
-                self.tree_recs.selection_set(f'{r.id}:{r.subid}')
-                self.tree_recs.see(f'{r.id}:{r.subid}')
-                self.on_record_select()
-                return
-        messagebox.showinfo('Поиск', f'Не найдено: {self.search.get()}')
+        self._filter_ids = {rid for rid, _ in self._matches}
+        self.refresh_blocks()
+        self._goto_match(0)
+        self.status.set(f'Поиск «{q}»: {len(self._matches)} записей в '
+                        f'{len(self._filter_ids)} настройках   (F3 — далее)')
+
+    def search_next(self):
+        if not self._matches:
+            return
+        self._match_pos = (self._match_pos + 1) % len(self._matches)
+        self._goto_match(self._match_pos)
+
+    def _goto_match(self, index: int):
+        rid, sub = self._matches[index]
+        self.tree_blocks.selection_set(str(rid))
+        self.tree_blocks.see(str(rid))
+        self.on_block_select()
+        iid = f'{rid}:{sub}'
+        if self.tree_recs.exists(iid):
+            self.tree_recs.selection_set(iid)
+            self.tree_recs.see(iid)
+            self.on_record_select()
+
+    def reset_search(self):
+        self.search.set('')
+        self._filter_ids = None
+        self._matches = []
+        self._match_pos = 0
+        self.refresh_blocks()
+        if self.vsf:
+            self.status.set(self._status_line())
 
     def about(self):
         messagebox.showinfo(
