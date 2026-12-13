@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from .codec import VsfFile, Record, HeaderPolicy, VsfError
 from .decode import PROTOCOLS, describe, hexdump, setting_name, one_line
 from . import valuefmt
+from . import sensors
 from .hints import hint_for, suggest_kind
 from .validate import check_records, check_edit, expected_size
 from .version import __version__, APP_NAME, HOMEPAGE
@@ -47,6 +48,10 @@ class ValueDialog(tk.Toplevel):
             self.special = '3001'
         elif record.id == 3301 and record.size == 12:
             self.special = 'geo'
+        elif record.id == 3004 and record.size == 4:
+            self.special = '3004'
+        elif record.id == 5500 and record.size == 84:
+            self.special = 'can'
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -70,6 +75,10 @@ class ValueDialog(tk.Toplevel):
             self._build_3001(body, 3)
         elif self.special == 'geo':
             self._build_3301(body, 3)
+        elif self.special == '3004':
+            self._build_3004(body, 3)
+        elif self.special == 'can':
+            self._build_5500(body, 3)
         else:
             self._build_generic(body, 3)
 
@@ -201,10 +210,184 @@ class ValueDialog(tk.Toplevel):
             return self._encode_3001()
         if self.special == 'geo':
             return self._encode_3301()
+        if self.special == '3004':
+            return self._encode_3004()
+        if self.special == 'can':
+            return self._encode_5500()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
             return None
+
+    def _build_3004(self, body, row):
+        """Форма передачи датчика: имя датчика и четыре поля."""
+        d = self.record.data
+        rus = sensors.name(self.record.subid)
+        eng = sensors.english(self.record.subid)
+        title = rus or eng or f'датчик {self.record.subid}'
+        ttk.Label(body, text=f'Датчик: {title}',
+                  font=('Segoe UI', 10, 'bold')).grid(
+            row=row, column=0, columnspan=3, sticky='w', pady=(10, 0))
+        if eng and eng != rus:
+            ttk.Label(body, text=eng, foreground='#777').grid(
+                row=row + 1, column=0, columnspan=3, sticky='w')
+
+        ttk.Label(body, text='Передавать:').grid(row=row + 2, column=0, sticky='w',
+                                                pady=(10, 0))
+        self.on_flag = tk.StringVar(value=str(d[0] if d else 0))
+        ttk.Combobox(body, textvariable=self.on_flag, state='readonly', width=18,
+                     values=['0 — нет', '1 — да']).grid(
+            row=row + 2, column=1, sticky='w', padx=8, pady=(10, 0))
+
+        ttk.Label(body, text='Период:').grid(row=row + 3, column=0, sticky='w',
+                                            pady=(6, 0))
+        self.period_3004 = tk.StringVar(value=str(d[1] if len(d) > 1 else 0))
+        ttk.Entry(body, textvariable=self.period_3004, width=10).grid(
+            row=row + 3, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='0, 200, 231', foreground='#999').grid(
+            row=row + 3, column=2, sticky='w')
+
+        ttk.Label(body, text='Поле 2:').grid(row=row + 4, column=0, sticky='w',
+                                            pady=(6, 0))
+        self.f2 = tk.StringVar(value=str(d[2] if len(d) > 2 else 0))
+        ttk.Entry(body, textvariable=self.f2, width=10).grid(
+            row=row + 4, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='0 или 3', foreground='#999').grid(
+            row=row + 4, column=2, sticky='w')
+
+        ttk.Label(body, text='Флаг 2:').grid(row=row + 5, column=0, sticky='w',
+                                            pady=(6, 0))
+        self.f3 = tk.StringVar(value=str(d[3] if len(d) > 3 else 0))
+        ttk.Combobox(body, textvariable=self.f3, state='readonly', width=18,
+                     values=['0 — нет', '1 — да']).grid(
+            row=row + 5, column=1, sticky='w', padx=8, pady=(6, 0))
+
+        self._error = ''
+        for var in (self.on_flag, self.period_3004, self.f2, self.f3):
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_3004(self):
+        self._error = ''
+        try:
+            on = int(self.on_flag.get().split('—')[0].strip() or '0', 0)
+            period = int(self.period_3004.get().strip() or '0', 0)
+            f2 = int(self.f2.get().strip() or '0', 0)
+            f3 = int(self.f3.get().split('—')[0].strip() or '0', 0)
+        except ValueError:
+            self._error = 'во всех полях должны быть числа'
+            return None
+        for name, value in (('передавать', on), ('период', period),
+                            ('поле 2', f2), ('флаг 2', f3)):
+            if not 0 <= value <= 0xFF:
+                self._error = f'{name}: {value} не влезает в байт (0…255)'
+                return None
+        return bytes([on, period, f2, f3])
+
+    def _build_5500(self, body, row):
+        """Форма параметра CAN: тип, флаг, данные, id, имя, коэффициент."""
+        d = self.record.data
+        nul = d.find(b'\x00', 11)
+        end = nul if nul > 0 else min(len(d), 41)
+        name = d[11:end].decode('cp1251', 'replace')
+        pid = struct.unpack_from('<H', d, 9)[0]
+        flags = struct.unpack_from('<i', d, 65)[0] if len(d) >= 69 else 0
+        coef = struct.unpack_from('<f', d, 73)[0] if len(d) >= 77 else 1.0
+
+        ttk.Label(body, text='Тип записи:').grid(row=row, column=0, sticky='w',
+                                                pady=(10, 0))
+        self.rec_type = tk.StringVar(value=str(d[0]))
+        ttk.Combobox(body, textvariable=self.rec_type, state='readonly', width=10,
+                     values=['8', '9']).grid(row=row, column=1, sticky='w',
+                                             padx=8, pady=(10, 0))
+
+        ttk.Label(body, text='Включён:').grid(row=row + 1, column=0, sticky='w',
+                                             pady=(6, 0))
+        self.can_on = tk.StringVar(value=str(d[1]))
+        ttk.Combobox(body, textvariable=self.can_on, state='readonly', width=18,
+                     values=['0 — нет', '1 — да']).grid(
+            row=row + 1, column=1, sticky='w', padx=8, pady=(6, 0))
+
+        ttk.Label(body, text='Тип данных:').grid(row=row + 2, column=0, sticky='w',
+                                                pady=(6, 0))
+        self.data_type = tk.StringVar(value=str(d[8]))
+        ttk.Entry(body, textvariable=self.data_type, width=10).grid(
+            row=row + 2, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='1…8', foreground='#999').grid(
+            row=row + 2, column=2, sticky='w')
+
+        ttk.Label(body, text='id параметра:').grid(row=row + 3, column=0, sticky='w',
+                                                  pady=(6, 0))
+        self.pid = tk.StringVar(value=str(pid))
+        ttk.Entry(body, textvariable=self.pid, width=10).grid(
+            row=row + 3, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='2800, 2805, 2913 …', foreground='#999').grid(
+            row=row + 3, column=2, sticky='w')
+
+        ttk.Label(body, text='Имя:').grid(row=row + 4, column=0, sticky='w',
+                                          pady=(6, 0))
+        self.can_name = tk.StringVar(value=name)
+        ttk.Entry(body, textvariable=self.can_name, width=32).grid(
+            row=row + 4, column=1, columnspan=2, sticky='we', padx=8, pady=(6, 0))
+        ttk.Label(body, text='до 30 байт, CP1251', foreground='#999').grid(
+            row=row + 5, column=1, sticky='w', padx=8)
+
+        ttk.Label(body, text='int32 @65:').grid(row=row + 6, column=0, sticky='w',
+                                               pady=(6, 0))
+        self.can_i32 = tk.StringVar(value=str(flags))
+        ttk.Entry(body, textvariable=self.can_i32, width=10).grid(
+            row=row + 6, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='-1, 3, 7', foreground='#999').grid(
+            row=row + 6, column=2, sticky='w')
+
+        ttk.Label(body, text='Коэффициент:').grid(row=row + 7, column=0, sticky='w',
+                                                 pady=(6, 0))
+        self.coef = tk.StringVar(value=f'{coef:g}')
+        ttk.Entry(body, textvariable=self.coef, width=10).grid(
+            row=row + 7, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='0.1, 1.0', foreground='#999').grid(
+            row=row + 7, column=2, sticky='w')
+
+        self._error = ''
+        for var in (self.rec_type, self.can_on, self.data_type, self.pid,
+                    self.can_name, self.can_i32, self.coef):
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_5500(self):
+        self._error = ''
+        try:
+            rec_type = int(self.rec_type.get())
+            on = int(self.can_on.get().split('—')[0].strip() or '0', 0)
+            dtype = int(self.data_type.get().strip() or '0', 0)
+            pid = int(self.pid.get().strip() or '0', 0)
+            i32 = int(self.can_i32.get().strip() or '0', 0)
+            coef = float(self.coef.get().replace(',', '.'))
+        except ValueError:
+            self._error = 'проверьте числа в полях'
+            return None
+        if not 0 <= on <= 0xFF or not 0 <= rec_type <= 0xFF or not 0 <= dtype <= 0xFF:
+            self._error = 'тип, включение и тип данных должны быть 0…255'
+            return None
+        if not 0 <= pid <= 0xFFFF:
+            self._error = f'id параметра {pid} не влезает в 2 байта'
+            return None
+        if not -2 ** 31 <= i32 <= 2 ** 31 - 1:
+            self._error = 'int32 вне диапазона'
+            return None
+        text = self.can_name.get().encode('cp1251', 'replace')
+        if len(text) > 29:
+            self._error = f'имя занимает {len(text)} байт, а поле — 30 с NUL'
+            return None
+        data = bytearray(self.record.data)
+        data[0] = rec_type
+        data[1] = on
+        data[8] = dtype
+        struct.pack_into('<H', data, 9, pid)
+        data[11:41] = text.ljust(30, b'\x00')
+        struct.pack_into('<i', data, 65, i32)
+        struct.pack_into('<f', data, 73, coef)
+        return bytes(data)
 
     def _build_3301(self, body, row):
         """Форма геозоны: широта, долгота и радиус."""
@@ -292,6 +475,10 @@ class ValueDialog(tk.Toplevel):
             return self._encode_3001()
         if self.special == 'geo':
             return self._encode_3301()
+        if self.special == '3004':
+            return self._encode_3004()
+        if self.special == 'can':
+            return self._encode_5500()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -1148,6 +1335,7 @@ def run(path: str | None = None):
 
 if __name__ == '__main__':
     run(sys.argv[1] if len(sys.argv) > 1 else None)
+
 
 
 
