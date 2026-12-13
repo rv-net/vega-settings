@@ -131,6 +131,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='номера протоколов — как в конфигураторе',
                   foreground='#999').grid(row=row + 4, column=2, sticky='w', pady=(8, 0))
 
+        self._error = ''
         for var in (self.addr1, self.addr2, self.period, self.proto):
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
@@ -233,37 +234,53 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='нули — зона не задана', foreground='#999').grid(
             row=row + 2, column=2, sticky='w')
 
+        self._error = ''
         for var in (self.lat, self.lon, self.radius):
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
     def _encode_3301(self):
+        self._error = ''
         try:
             lat = float(self.lat.get().replace(',', '.'))
             lon = float(self.lon.get().replace(',', '.'))
             radius = int(self.radius.get().strip() or '0', 0)
         except ValueError:
+            self._error = 'широта и долгота — числа, радиус — целое'
             return None
-        if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+        if not -90 <= lat <= 90:
+            self._error = f'широта {lat:g} вне диапазона -90…90'
+            return None
+        if not -180 <= lon <= 180:
+            self._error = f'долгота {lon:g} вне диапазона -180…180'
             return None
         if not 0 <= radius <= 0xFFFFFFFF:
+            self._error = f'радиус {radius} вне диапазона 0…4294967295'
             return None
         return struct.pack('<ffI', lat, lon, radius)
 
     def _encode_3001(self):
+        self._error = ''
         a1 = self.addr1.get().strip()
         a2 = self.addr2.get().strip()
         try:
             period = int(self.period.get().strip() or '0', 0)
             proto = int(self.proto.get().split('—')[0].strip() or '3', 0)
         except ValueError:
+            self._error = 'период и протокол должны быть числами'
             return None
-        if not 0 <= period <= 0xFFFF or not 0 <= proto <= 0xFF:
+        if not 0 <= period <= 0xFFFF:
+            self._error = f'период {period} не влезает в 2 байта (0…65535)'
+            return None
+        if not 0 <= proto <= 0xFF:
+            self._error = f'номер протокола {proto} не влезает в байт (0…255)'
             return None
         body = a1.encode('cp1251', 'replace') + b'\x00'
         if a2:
             body += a2.encode('cp1251', 'replace') + b'\x00'
         if len(body) > 32:
+            self._error = (f'адреса вместе занимают {len(body)} байт, '
+                           f'а поле — 32: сократите адрес или уберите второй')
             return None
         return body.ljust(32, b'\x00') + struct.pack('<H', period) + bytes([proto])
 
@@ -289,8 +306,8 @@ class ValueDialog(tk.Toplevel):
         data = self._encode()
         if data is None:
             where = {'3001': 'адрес', 'geo': 'координаты'}.get(self.special, 'значение')
-            self.status.config(text=f'{where} не разбирается: проверьте формат',
-                               foreground='#b00')
+            msg = getattr(self, '_error', '') or f'{where} не разбирается: проверьте формат'
+            self.status.config(text=msg, foreground='#b00')
             self.preview.config(text='')
             self._notes = []
             return
