@@ -54,6 +54,8 @@ class ValueDialog(tk.Toplevel):
             self.special = 'can'
         elif record.id == 5502 and record.size == 82:
             self.special = 'can_script'
+        elif record.id == 4001 and record.size == 50:
+            self.special = 'scenario'
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -83,6 +85,8 @@ class ValueDialog(tk.Toplevel):
             self._build_5500(body, 3)
         elif self.special == 'can_script':
             self._build_5502(body, 3)
+        elif self.special == 'scenario':
+            self._build_4001(body, 3)
         else:
             self._build_generic(body, 3)
 
@@ -220,6 +224,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_5500()
         if self.special == 'can_script':
             return self._encode_5502()
+        if self.special == 'scenario':
+            return self._encode_4001()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -289,6 +295,120 @@ class ValueDialog(tk.Toplevel):
                 self._error = f'{name}: {value} не влезает в байт (0…255)'
                 return None
         return bytes([on, period, f2, f3])
+
+    def _build_4001(self, body, row):
+        """Сценарий: два условия, режим, действия и CAN-скрипт."""
+        import struct as _struct
+        from .decode import SCENARIO_COMPARISONS, decode_scenario
+        sc = decode_scenario(self.record.data)
+
+        ttk.Label(body, text='Условия', font=('Segoe UI', 10, 'bold')).grid(
+            row=row, column=0, columnspan=4, sticky='w', pady=(10, 0))
+        self.sc_cond = []
+        for i in range(2):
+            cond = sc['conditions'][i]
+            sensor = tk.StringVar(value='' if not cond else str(cond['sensor']))
+            cmp_code = tk.StringVar(
+                value='' if not cond else SCENARIO_COMPARISONS[cond['comparison']])
+            value = tk.StringVar(value='' if not cond else f'{cond["value"]:g}')
+            ttk.Label(body, text=f'{i + 1}.').grid(row=row + 1 + i, column=0, sticky='e')
+            ttk.Entry(body, textvariable=sensor, width=8).grid(
+                row=row + 1 + i, column=1, sticky='w', padx=(4, 4))
+            ttk.Combobox(body, textvariable=cmp_code, state='readonly', width=16,
+                         values=list(SCENARIO_COMPARISONS.values())).grid(
+                row=row + 1 + i, column=2, sticky='w')
+            ttk.Entry(body, textvariable=value, width=10).grid(
+                row=row + 1 + i, column=3, sticky='w', padx=4)
+            self.sc_cond.append((sensor, cmp_code, value))
+        ttk.Label(body, text='номер датчика, сравнение, порог; пусто — условие не используется',
+                  foreground='#999').grid(row=row + 3, column=1, columnspan=3, sticky='w')
+
+        self.sc_match = tk.StringVar(value='все' if sc['match'] == 'all' else 'любое')
+        ttk.Label(body, text='Выполнять:').grid(row=row + 4, column=0, sticky='w', pady=(8, 0))
+        ttk.Combobox(body, textvariable=self.sc_match, state='readonly', width=10,
+                     values=['любое', 'все']).grid(row=row + 4, column=1, sticky='w')
+
+        ttk.Label(body, text='Действия', font=('Segoe UI', 10, 'bold')).grid(
+            row=row + 5, column=0, columnspan=4, sticky='w', pady=(10, 0))
+        ttk.Label(body, text='выход').grid(row=row + 6, column=0, sticky='w')
+        ttk.Label(body, text='секунд').grid(row=row + 6, column=2, sticky='w')
+        self.sc_on = tk.StringVar(value=str(sc['on']))
+        self.sc_on_s = tk.StringVar(value=str(sc['on_s']))
+        self.sc_off = tk.StringVar(value=str(sc['off']))
+        self.sc_off_s = tk.StringVar(value=str(sc['off_s']))
+        ttk.Label(body, text='Включить:').grid(row=row + 7, column=0, sticky='w')
+        ttk.Entry(body, textvariable=self.sc_on, width=6).grid(row=row + 7, column=1, sticky='w')
+        ttk.Entry(body, textvariable=self.sc_on_s, width=6).grid(row=row + 7, column=2, sticky='w')
+        ttk.Label(body, text='Выключить:').grid(row=row + 8, column=0, sticky='w')
+        ttk.Entry(body, textvariable=self.sc_off, width=6).grid(row=row + 8, column=1, sticky='w')
+        ttk.Entry(body, textvariable=self.sc_off_s, width=6).grid(row=row + 8, column=2, sticky='w')
+        ttk.Label(body, text='0 — не трогать; секунды 0 — без таймера',
+                  foreground='#999').grid(row=row + 9, column=1, columnspan=3, sticky='w')
+
+        self.sc_slot = tk.StringVar(value='' if sc['slot'] is None else str(sc['slot'] + 1))
+        ttk.Label(body, text='CAN-скрипт:').grid(row=row + 10, column=0, sticky='w', pady=(8, 0))
+        ttk.Combobox(body, textvariable=self.sc_slot, state='readonly', width=8,
+                     values=[''] + [str(n) for n in range(1, 9)]).grid(
+            row=row + 10, column=1, sticky='w')
+
+        self._error = ''
+        for var in [self.sc_match, self.sc_on, self.sc_on_s, self.sc_off,
+                    self.sc_off_s, self.sc_slot] + [v for t in self.sc_cond for v in t]:
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_4001(self):
+        import struct as _struct
+        from .decode import SCENARIO_COMPARISONS
+        self._error = ''
+        by_label = {v: k for k, v in SCENARIO_COMPARISONS.items()}
+        out = bytearray(self.record.data)
+        for i, (sensor, cmp_code, value) in enumerate(self.sc_cond):
+            text = sensor.get().strip()
+            if not text:
+                if cmp_code.get() or value.get().strip():
+                    self._error = f'условие {i + 1}: укажите номер датчика'
+                    return None
+                if self.record.data[i * 8:i * 8 + 2] != bytes(2):
+                    out[i * 8:i * 8 + 7] = bytes(7)
+                continue
+            try:
+                sid = int(text)
+                threshold = float(value.get().replace(',', '.'))
+            except ValueError:
+                self._error = f'условие {i + 1}: номер и порог должны быть числами'
+                return None
+            label = cmp_code.get()
+            if label not in by_label:
+                self._error = f'условие {i + 1}: выберите сравнение'
+                return None
+            if not 1 <= sid <= 0xFFFF:
+                self._error = f'условие {i + 1}: номер датчика 1…65535'
+                return None
+            try:
+                packed = _struct.pack('<HfB', sid, threshold, by_label[label])
+            except (OverflowError, _struct.error):
+                self._error = f'условие {i + 1}: порог вне диапазона float32'
+                return None
+            out[i * 8:i * 8 + 7] = packed
+        out[7] = (out[7] & ~1) | (1 if self.sc_match.get() == 'все' else 0)
+        try:
+            numbers = [int(self.sc_on.get() or 0), int(self.sc_on_s.get() or 0),
+                       int(self.sc_off.get() or 0), int(self.sc_off_s.get() or 0)]
+        except ValueError:
+            self._error = 'действия: выходы и секунды должны быть числами'
+            return None
+        if not 0 <= numbers[0] <= 15 or not 0 <= numbers[2] <= 15:
+            self._error = 'номер выхода: 0…15'
+            return None
+        if not 0 <= numbers[1] <= 255 or not 0 <= numbers[3] <= 255:
+            self._error = 'секунды: 0…255'
+            return None
+        out[42], out[43], out[44], out[45] = numbers
+        slot_text = self.sc_slot.get().strip()
+        selector = int(slot_text) if slot_text else 0
+        out[49] = (out[49] & 3) | (selector << 2)
+        return bytes(out)
 
     def _build_5502(self, body, row):
         """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра."""
@@ -607,6 +727,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_5500()
         if self.special == 'can_script':
             return self._encode_5502()
+        if self.special == 'scenario':
+            return self._encode_4001()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
