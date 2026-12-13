@@ -25,6 +25,35 @@ from .version import __version__, APP_NAME, HOMEPAGE
 APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vsf'
 
 
+def _make_preview(parent, background: str):
+    """Строка предпросмотра: умеет красить изменённые байты зелёным."""
+    view = tk.Text(parent, height=2, wrap='word', font=('Consolas', 9),
+                   foreground='#444', background=background,
+                   relief='flat', borderwidth=0, highlightthickness=0)
+    view.tag_configure('changed', foreground='#1a7f37')
+    view.configure(state='disabled')
+    return view
+
+
+def _show_preview(view, prefix: str, data, tail: str = '', original: bytes = b''):
+    """Показать предпросмотр, подсветив байты, отличные от исходных."""
+    view.configure(state='normal')
+    view.delete('1.0', 'end')
+    view.insert('end', prefix)
+    if data is not None:
+        start_index = len(prefix)
+        for i, byte in enumerate(data):
+            text = f'{byte:02x}'
+            offset = start_index + i * 3
+            view.insert('end', text)
+            if i >= len(original) or original[i] != byte:
+                view.tag_add('changed', f'1.0+{offset}c', f'1.0+{offset + 2}c')
+            if i != len(data) - 1:
+                view.insert('end', ' ')
+    view.insert('end', tail)
+    view.configure(state='disabled')
+
+
 class ValueDialog(tk.Toplevel):
     """Диалог правки значения одной записи.
 
@@ -97,8 +126,7 @@ class ValueDialog(tk.Toplevel):
         self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
                                 justify='left')
         self.status.grid(row=12, column=0, columnspan=3, sticky='w', pady=(10, 0))
-        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444',
-                                 wraplength=520, justify='left')
+        self.preview = _make_preview(body, self.cget('background'))
         self.preview.grid(row=13, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
@@ -477,13 +505,15 @@ class ValueDialog(tk.Toplevel):
         return new, place
 
     def _hex_overwrite(self, entry, var):
-        """Режим замены для hex-поля: новый символ встаёт на место следующего.
+        """Hex-поле: по умолчанию замена, Insert переключает на вставку.
 
-        Обычный Entry всегда вставляет символ, раздвигая значение. Для полей
-        фиксированной длины удобнее наоборот: набрал цифру — она заменила ту,
-        что стоит под курсором, и курсор ушёл вправо.
+        Для значений фиксированной длины замена удобнее: набрал цифру — она
+        заменила ту, что под курсором, и курсор ушёл вправо. Insert меняет
+        поведение на обычную вставку, как в hex-редакторах.
         """
         def on_key(event):
+            if self._hex_insert:
+                return None                    # обычная вставка
             char = (event.char or '').lower()
             if char not in '0123456789abcdef':
                 return None                    # остальное — как обычно
@@ -492,7 +522,15 @@ class ValueDialog(tk.Toplevel):
             entry.icursor(min(place, len(new)))
             return 'break'
         entry.bind('<KeyPress>', on_key)
+        entry.bind('<Insert>', lambda e: (self._toggle_insert(), 'break')[1])
         return entry
+
+    def _toggle_insert(self):
+        """Переключить режим ввода и показать его в форме."""
+        self._hex_insert = not self._hex_insert
+        if hasattr(self, 'cs_mode'):
+            self.cs_mode.set('вставка' if self._hex_insert else 'замена')
+        return 'break'
 
     def _attach(self, entry, check):
         """Поставить проверку на поле ввода и вернуть его для .grid()."""
@@ -558,6 +596,13 @@ class ValueDialog(tk.Toplevel):
         for c, title in enumerate(titles):
             ttk.Label(box, text=title, foreground='#555').grid(
                 row=1, column=c, sticky='w', pady=(8, 2))
+
+        self._hex_insert = False
+        self.cs_mode = tk.StringVar(value='замена')
+        ttk.Label(box, textvariable=self.cs_mode, foreground='#1a7f37').grid(
+            row=1, column=6, sticky='w', padx=(10, 0))
+        ttk.Label(box, text='Insert — вставка', foreground='#999').grid(
+            row=1, column=7, sticky='w', padx=(4, 0))
 
         self.cs_rows = []
         self._cs_widgets = []
@@ -931,12 +976,12 @@ class ValueDialog(tk.Toplevel):
             where = {'3001': 'адрес', 'geo': 'координаты'}.get(self.special, 'значение')
             msg = getattr(self, '_error', '') or f'{where} не разбирается: проверьте формат'
             self.status.config(text=msg, foreground='#b00')
-            self.preview.config(text='')
+            _show_preview(self.preview, '', None)
             self._notes = []
             return
         if not data:
             self.status.config(text='Пустое значение недопустимо', foreground='#b00')
-            self.preview.config(text='')
+            _show_preview(self.preview, '', None)
             self._notes = []
             return
 
@@ -957,7 +1002,9 @@ class ValueDialog(tk.Toplevel):
         tail = ''
         if want is not None and len(data) == want:
             tail = f'   ·   ожидается {want} байт'
-        self.preview.config(text=f'будет записано: {data.hex(" ")}   ({len(data)} байт){tail}')
+        _show_preview(self.preview, 'будет записано: ', data,
+                      f'   ({len(data)} байт){tail}',
+                      self.record.data if self.record else b'')
 
         if not self.special and self.choice and self.hint.choices:
             for i, (val, _label) in enumerate(self.hint.choices):
@@ -1034,8 +1081,7 @@ class NewRecordDialog(tk.Toplevel):
                                 justify='left')
         self.status.grid(row=6, column=0, columnspan=3, sticky='w', pady=(8, 0))
 
-        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444',
-                                 wraplength=520, justify='left')
+        self.preview = _make_preview(body, self.cget('background'))
         self.preview.grid(row=7, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
@@ -1080,7 +1126,7 @@ class NewRecordDialog(tk.Toplevel):
             self.id_hint.config(text='нужно целое 0…65535', foreground='#b00')
             self.hint_line.config(text='')
             self.status.config(text='')
-            self.preview.config(text='')
+            _show_preview(self.preview, '', None)
             self.example_btn.state(['disabled'])
             self._notes = []
             return
@@ -1105,12 +1151,12 @@ class NewRecordDialog(tk.Toplevel):
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError as e:
             self.status.config(text=f'значение не разбирается: {e}', foreground='#b00')
-            self.preview.config(text='')
+            _show_preview(self.preview, '', None)
             self._notes = []
             return
         if not data:
             self.status.config(text='пустое значение недопустимо', foreground='#b00')
-            self.preview.config(text='')
+            _show_preview(self.preview, '', None)
             self._notes = []
             return
 
@@ -1130,7 +1176,7 @@ class NewRecordDialog(tk.Toplevel):
             self.status.config(text='такая запись уже есть — будет замена', foreground='#b60')
         else:
             self.status.config(text='✓ значение корректно', foreground='#1a7f37')
-        self.preview.config(text=f'будет записано: {data.hex(" ")} ({len(data)} байт)')
+        _show_preview(self.preview, 'будет записано: ', data, f' ({len(data)} байт)')
 
     def _ok(self):
         ids = self._parse_ids()
