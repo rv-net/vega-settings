@@ -15,7 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .codec import VsfFile, Record, HeaderPolicy, VsfError
-from .decode import describe, hexdump, setting_name, one_line
+from .decode import PROTOCOLS, describe, hexdump, setting_name, one_line
 from . import valuefmt
 from .hints import hint_for, suggest_kind
 from .validate import check_records, check_edit, expected_size
@@ -83,12 +83,14 @@ class ValueDialog(tk.Toplevel):
 
     # ---------------------------------------------------------------- формы
     def _build_3001(self, body, row):
-        """Форма адреса сервера: два адреса и тип."""
+        """Форма адреса сервера: два адреса, период связи и протокол."""
         data = self.record.data
-        text = data[:34]
+        text = data[:32]
         parts = text.split(b'\x00')
         addr1 = parts[0].decode('cp1251', 'replace') if parts else ''
         addr2 = parts[1].decode('cp1251', 'replace') if len(parts) > 1 else ''
+        period = struct.unpack_from('<H', data, 32)[0] if len(data) >= 35 else 0
+        proto = data[34] if len(data) >= 35 else 3
 
         ttk.Label(body, text='Адрес 1:').grid(row=row, column=0, sticky='w', pady=(12, 0))
         self.addr1 = tk.StringVar(value=addr1)
@@ -103,16 +105,26 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='резервный, можно оставить пустым', foreground='#999').grid(
             row=row + 2, column=1, sticky='w', padx=8)
 
-        ttk.Label(body, text='Тип сервера:').grid(
+        ttk.Label(body, text='Период связи, мин:').grid(
             row=row + 3, column=0, sticky='w', pady=(8, 0))
-        self.srv_type = tk.StringVar(value=str(data[34]) if len(data) > 34 else '3')
-        ttk.Combobox(body, textvariable=self.srv_type, width=6,
-                     values=['3', '5']).grid(row=row + 3, column=1, sticky='w',
-                                             padx=8, pady=(8, 0))
-        ttk.Label(body, text='в дампах встречаются 3 и 5', foreground='#999').grid(
+        self.period = tk.StringVar(value=str(period))
+        ttk.Entry(body, textvariable=self.period, width=8).grid(
+            row=row + 3, column=1, sticky='w', padx=8, pady=(8, 0))
+        ttk.Label(body, text='0 — не выходить на связь по таймеру', foreground='#999').grid(
             row=row + 3, column=2, sticky='w', pady=(8, 0))
 
-        for var in (self.addr1, self.addr2, self.srv_type):
+        ttk.Label(body, text='Протокол:').grid(row=row + 4, column=0, sticky='w',
+                                              pady=(8, 0))
+        self.proto = tk.StringVar(
+            value=f'{proto} — {PROTOCOLS.get(proto, "неизвестный")}')
+        proto_names = [f'{num} — {name}' for num, name in sorted(PROTOCOLS.items())]
+        self.proto_box = ttk.Combobox(body, textvariable=self.proto, width=30,
+                                      state='readonly', values=proto_names)
+        self.proto_box.grid(row=row + 4, column=1, sticky='w', padx=8, pady=(8, 0))
+        ttk.Label(body, text='номера протоколов — как в конфигураторе',
+                  foreground='#999').grid(row=row + 4, column=2, sticky='w', pady=(8, 0))
+
+        for var in (self.addr1, self.addr2, self.period, self.proto):
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -188,17 +200,18 @@ class ValueDialog(tk.Toplevel):
         a1 = self.addr1.get().strip()
         a2 = self.addr2.get().strip()
         try:
-            typ = int(self.srv_type.get().strip() or '0', 0)
+            period = int(self.period.get().strip() or '0', 0)
+            proto = int(self.proto.get().split('—')[0].strip() or '3', 0)
         except ValueError:
             return None
-        if not 0 <= typ <= 0xFF:
+        if not 0 <= period <= 0xFFFF or not 0 <= proto <= 0xFF:
             return None
         body = a1.encode('cp1251', 'replace') + b'\x00'
         if a2:
             body += a2.encode('cp1251', 'replace') + b'\x00'
-        if len(body) > 34:
+        if len(body) > 32:
             return None
-        return body.ljust(34, b'\x00') + bytes([typ])
+        return body.ljust(32, b'\x00') + struct.pack('<H', period) + bytes([proto])
 
     def _encode(self):
         """Данные с учётом автодополнения до ожидаемого размера."""

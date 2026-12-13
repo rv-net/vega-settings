@@ -140,8 +140,11 @@ class VsfFile:
         self.magic = magic
         self._records: list[Record] = []
         self.trailing = trailing
+        # Порядок записей сохраняем как есть: конфигуратор пишет их не всегда
+        # по возрастанию id (после 3010 может идти 3002), и пересортировка
+        # ломает побайтовое совпадение и подпись.
         for r in records:
-            self.add(r)
+            self._records.append(r)
 
     # ------------------------------------------------------------------ разбор
     @classmethod

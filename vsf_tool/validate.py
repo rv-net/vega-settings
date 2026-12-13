@@ -36,6 +36,9 @@ from .codec import Record
 # id -> (допустимые размеры, человеческое имя для сообщения)
 SIZES: dict[int, tuple[tuple[int, ...], str]] = {
     3001: ((35,), 'адрес сервера'),
+    3005: ((4,), 'идентификатор терминала'),
+    3006: ((1,), 'признак использования PIN'),
+    3007: ((5,), 'PIN-код сервера'),
     3004: ((4,), 'настройки передачи датчиков'),
     3108: ((1,), 'флаги навигационных систем'),
     3255: ((18,), 'PIN-код доступа'),
@@ -47,7 +50,10 @@ SIZES: dict[int, tuple[tuple[int, ...], str]] = {
 GNSS_FIRST, GNSS_LAST = 3108, 3108
 GNSS_SYSTEMS = ['GPS', 'Glonass', 'Galileo', 'BeiDou', 'QZSS', 'SBASS']
 
-SERVER_RE = re.compile(r'^([-a-zA-Z0-9.]+):([0-9]{1,5})$')
+# Регулярка из Windows-сборки конфигуратора:
+#   ([-a-zA-Z0-9.]+)(:)([0-9]{1,5})(&sim[1-2])
+# последняя группа — необязательный выбор СИМ-карты.
+SERVER_RE = re.compile(r'^([-a-zA-Z0-9.]+):([0-9]{1,5})(&sim[12])?$')
 
 # 3109: диапазоны из сообщений верификатора. Сопоставление subid -> поле пока
 # не подтверждено (в дампах 3109 — это набор из 1- и 2-байтовых полей),
@@ -62,16 +68,19 @@ GNSS_FILTER_LIMITS = {
 
 def _check_3001(rec: Record) -> list[str]:
     out = []
-    body = rec.data[:34]
+    # адреса занимают первые 32 байта; дальше период (u16) и протокол (u8)
+    body = rec.data[:32] if rec.size >= 35 else rec.data
     for part in body.split(b'\x00'):
         if not part:
             continue
         text = part.decode('cp1251', 'replace')
-        if not SERVER_RE.match(text):
+        m = SERVER_RE.match(text)
+        if not m:
             out.append(f'адрес сервера {text!r}: ожидается «хост:порт», '
-                       f'например 127.0.0.1:1234 или localhost:1234')
+                       f'например 127.0.0.1:1234 или localhost:1234 '
+                       f'(можно с &sim1/&sim2 на конце)')
             continue
-        port = int(text.rsplit(':', 1)[1])
+        port = int(m.group(2))
         if not 1 <= port <= 65535:
             out.append(f'адрес сервера {text!r}: порт {port} вне 1..65535')
     return out
@@ -144,3 +153,4 @@ def summarize(problems: list[str], limit: int = 5) -> str:
     if len(problems) > limit:
         head += f' … ещё {len(problems) - limit}'
     return head
+
