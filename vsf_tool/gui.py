@@ -57,6 +57,9 @@ class ValueDialog(tk.Toplevel):
         elif record.id == 4001 and record.size == 50:
             self.special = 'scenario'
 
+        style = ttk.Style(self)
+        style.configure('Changed.TEntry', foreground='#1a7f37')
+
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
         body.columnconfigure(1, weight=1)
@@ -440,6 +443,57 @@ class ValueDialog(tk.Toplevel):
             return all(ch.isdigit() or ch in '.,' for ch in body)
         return self._attach(entry, check)
 
+    def _mark_changed(self, entry, var, original: str):
+        """Красить поле, пока его значение отличается от исходного."""
+        def update(*_):
+            entry.configure(style='Changed.TEntry'
+                            if var.get() != original else 'TEntry')
+        var.trace_add('write', update)
+
+    @staticmethod
+    def _overwrite_at(text: str, pos: int, char: str) -> tuple[str, int]:
+        """Вписать char на место символа под курсором.
+
+        Возвращает новое значение с пробелами по парам и позицию курсора
+        сразу за вписанным символом. Если курсор в конце — символ добавится.
+        """
+        clean = [c for c in text if c != ' ']
+        index = sum(1 for c in text[:pos] if c != ' ')
+        if index < len(clean):
+            clean[index] = char
+        else:
+            clean.append(char)
+        joined = ''.join(clean)
+        new = ' '.join(joined[i:i + 2] for i in range(0, len(joined), 2))
+        target = index + 1
+        seen = 0
+        place = len(new)
+        for i, c in enumerate(new):
+            if c != ' ':
+                if seen == target:
+                    place = i
+                    break
+                seen += 1
+        return new, place
+
+    def _hex_overwrite(self, entry, var):
+        """Режим замены для hex-поля: новый символ встаёт на место следующего.
+
+        Обычный Entry всегда вставляет символ, раздвигая значение. Для полей
+        фиксированной длины удобнее наоборот: набрал цифру — она заменила ту,
+        что стоит под курсором, и курсор ушёл вправо.
+        """
+        def on_key(event):
+            char = (event.char or '').lower()
+            if char not in '0123456789abcdef':
+                return None                    # остальное — как обычно
+            new, place = self._overwrite_at(var.get(), entry.index('insert'), char)
+            var.set(new)
+            entry.icursor(min(place, len(new)))
+            return 'break'
+        entry.bind('<KeyPress>', on_key)
+        return entry
+
     def _attach(self, entry, check):
         """Поставить проверку на поле ввода и вернуть его для .grid()."""
         entry.configure(validate='key',
@@ -524,7 +578,10 @@ class ValueDialog(tk.Toplevel):
             widgets.append(ttk.Combobox(box, textvariable=bus, state='readonly', width=4,
                                         values=['1', '2', '3']))
             widgets[-1].grid(row=base, column=1, sticky='w', padx=2)
-            widgets.append(self._attach_hex(ttk.Entry(box, textvariable=can_id, width=8), 7))
+            id_entry = self._hex_overwrite(
+                self._attach_hex(ttk.Entry(box, textvariable=can_id, width=8), 7), can_id)
+            self._mark_changed(id_entry, can_id, f'{frame["can_id"]:X}')
+            widgets.append(id_entry)
             widgets[-1].grid(row=base, column=2, sticky='w')
             widgets.append(self._attach_uint(ttk.Entry(box, textvariable=dlc, width=4), 8))
             widgets[-1].grid(row=base, column=3, sticky='w')
@@ -534,10 +591,11 @@ class ValueDialog(tk.Toplevel):
             widgets[-1].grid(row=base, column=5, sticky='w')
             widgets.append(ttk.Label(box, text='данные:', foreground='#555'))
             widgets[-1].grid(row=base + 1, column=0, sticky='e')
-            entry = ttk.Entry(box, textvariable=payload, width=26,
-                              font=('Consolas', 9),
-                              validate='key',
-                              validatecommand=(self.register(self._valid_hex), '%P'))
+            entry = self._hex_overwrite(
+                ttk.Entry(box, textvariable=payload, width=26, font=('Consolas', 9),
+                          validate='key',
+                          validatecommand=(self.register(self._valid_hex), '%P')), payload)
+            self._mark_changed(entry, payload, self._format_hex(frame['data'].hex()))
             entry.bind('<FocusOut>', lambda e, v=payload: self._normalize_hex(v))
             entry.bind('<Return>', lambda e, v=payload: self._normalize_hex(v))
             entry.grid(row=base + 1, column=1, columnspan=5, sticky='w',
