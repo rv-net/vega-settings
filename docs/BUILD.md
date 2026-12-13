@@ -117,3 +117,15 @@ git push origin main --tags
 | `fetch_wheels.py` не может достучаться до PyPI | нет сети; поставьте зависимости заранее через `pip install --target build\pylib -r requirements-build.txt` |
 | exe стартует и сразу закрывается | почти всегда `%TEMP%`: нет прав/места. Используйте onedir-сборку |
 | `python tools\selftest.py` не находит файлы | передайте путь явно: `python tools\selftest.py ..\dump.vsf` |
+
+## Статистика проекта
+
+Скачивания релизов видны на странице релиза и в API:
+
+```powershell
+gh api repos/rv-net/vega-settings/releases --jq '.[] | .tag_name, (.assets[] | "  \(.name): \(.download_count)")'
+```
+
+Просмотры, клоны и переходы — Insights → Traffic. GitHub хранит их только
+**14 дней**, дальше история обнуляется. Счётчики скачиваний живут столько же,
+сколько сам релиз: при удалении файла статистика пропадает.

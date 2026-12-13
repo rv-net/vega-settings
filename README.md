@@ -4,6 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/rv-net/vega-settings?sort=semver)](https://github.com/rv-net/vega-settings/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)](#скачать)
 [![Python](https://img.shields.io/badge/python-3.8%2B-3776ab)](https://www.python.org/)
+[![Скачиваний](https://img.shields.io/github/downloads/rv-net/vega-settings/total)](https://github.com/rv-net/vega-settings/releases)
 
 Просмотр, декодирование, правка и **сборка** файлов настроек автомобильной
 телематики **Vega** (`*.vsf`) — тех, что сохраняет и читает Vega MT Configurator.
