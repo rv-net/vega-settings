@@ -118,6 +118,24 @@ def check_records(records: list[Record]) -> list[str]:
     return out
 
 
+def check_edit(vsf, rid: int, subid: int, data: bytes) -> list[str]:
+    """Замечания по значению, которое собираются записать.
+
+    Проверяется весь набор записей с подменой редактируемой — иначе правила,
+    которым нужен контекст (флаги GNSS), не увидят соседей.
+    """
+    records = [r for r in (getattr(vsf, 'records', None) or [])
+               if not (r.id == rid and r.subid == subid)]
+    records.append(Record(rid, subid, data))
+    return check_records(records)
+
+
+def expected_size(rid: int) -> int | None:
+    """Ожидаемый размер записи, если он известен."""
+    rule = SIZES.get(rid)
+    return rule[0][0] if rule else None
+
+
 def summarize(problems: list[str], limit: int = 5) -> str:
     """Короткая строка для сообщения пользователю."""
     if not problems:

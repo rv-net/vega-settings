@@ -17,79 +17,173 @@ from tkinter import filedialog, messagebox, ttk
 from .codec import VsfFile, Record, HeaderPolicy, VsfError
 from .decode import describe, hexdump, setting_name, one_line
 from . import valuefmt
-from .validate import check_records
+from .hints import hint_for, suggest_kind
+from .validate import check_records, check_edit, expected_size
 from .version import __version__, APP_NAME, HOMEPAGE
 
 APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vsf'
 
 
 class ValueDialog(tk.Toplevel):
-    """Диалог правки значения одной записи."""
+    """Диалог правки значения одной записи.
 
-    def __init__(self, master, record: Record):
+    Показывает, что именно вводить, проверяет значение прямо при наборе и
+    предлагает выбор из списка там, где вариантов мало.
+    """
+
+    def __init__(self, master, record: Record, vsf: VsfFile | None = None):
         super().__init__(master)
         self.title(f'Правка: id={record.id}, subid={record.subid}')
         self.resizable(True, False)
         self.result: bytes | None = None
         self.record = record
+        self.vsf = vsf
+        self.hint = hint_for(record.id, record.subid)
+        self._notes: list[str] = []
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
+        body.columnconfigure(1, weight=1)
 
-        nm = setting_name(record.id, marked=False)
-        if nm:
-            ttk.Label(body, text=nm, font=('Segoe UI', 10, 'bold')).grid(
-                row=0, column=0, columnspan=3, sticky='w', pady=(0, 8))
+        nm = setting_name(record.id, marked=False) or f'id {record.id}'
+        ttk.Label(body, text=f'{nm}   ·   id {record.id}, subid {record.subid}',
+                  font=('Segoe UI', 10, 'bold')).grid(
+            row=0, column=0, columnspan=3, sticky='w', pady=(0, 6))
 
-        ttk.Label(body, text='Текущие данные (hex):').grid(row=1, column=0, sticky='w')
+        if self.hint.text:
+            ttk.Label(body, text=self.hint.text, foreground='#555', wraplength=460,
+                      justify='left').grid(row=1, column=0, columnspan=3,
+                                           sticky='w', pady=(0, 2))
+
+        ttk.Label(body, text='Сейчас:', foreground='#777').grid(row=2, column=0, sticky='w')
         ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9)).grid(
-            row=1, column=1, columnspan=2, sticky='w', padx=8)
+            row=2, column=1, columnspan=2, sticky='w', padx=8)
 
-        ttk.Label(body, text='Тип значения:').grid(row=2, column=0, sticky='w', pady=(10, 0))
-        self.kind = tk.StringVar(value='string')
+        ttk.Label(body, text='Тип значения:').grid(row=3, column=0, sticky='w', pady=(10, 0))
+        self.kind = tk.StringVar(
+            value=suggest_kind(record.id, record.size,
+                               is_text=valuefmt.to_text('string', record.data) is not None))
         kinds = ttk.Combobox(body, textvariable=self.kind, state='readonly',
                              values=['string', 'int', 'u8', 'hex', 'float'], width=12)
-        kinds.grid(row=2, column=1, sticky='w', pady=(10, 0), padx=8)
+        kinds.grid(row=3, column=1, sticky='w', pady=(10, 0), padx=8)
         kinds.bind('<<ComboboxSelected>>', lambda e: self._prefill())
 
-        ttk.Label(body, text='Значение:').grid(row=3, column=0, sticky='w', pady=(8, 0))
+        ttk.Label(body, text='Значение:').grid(row=4, column=0, sticky='w', pady=(8, 0))
         self.value = tk.StringVar()
-        entry = ttk.Entry(body, textvariable=self.value, width=48)
-        entry.grid(row=3, column=1, columnspan=2, sticky='we', pady=(8, 0), padx=8)
+        self.entry = ttk.Entry(body, textvariable=self.value, width=48)
+        self.entry.grid(row=4, column=1, columnspan=2, sticky='we', pady=(8, 0), padx=8)
 
+        # выбор из списка, когда вариантов мало (флаги, системы GNSS)
+        self.choice = None
+        if self.hint.choices:
+            self.choice = ttk.Combobox(
+                body, state='readonly', width=46,
+                values=[label for _v, label in self.hint.choices])
+            self.choice.grid(row=5, column=1, columnspan=2, sticky='we', pady=(4, 0), padx=8)
+            self.choice.bind('<<ComboboxSelected>>', self._on_choice)
+            ttk.Label(body, text='(или введите вручную выше)', foreground='#999').grid(
+                row=6, column=1, sticky='w', padx=8)
+
+        # автодополнение до ожидаемого размера: у 3001 поле 35 байт, а адрес короче
+        want = expected_size(record.id)
+        self.pad_var = tk.BooleanVar(value=want is not None)
+        self.pad_chk = None
+        if want is not None:
+            self.pad_chk = ttk.Checkbutton(
+                body, text=f'дополнить нулями до {want} байт',
+                variable=self.pad_var, command=self._refresh)
+            self.pad_chk.grid(row=7, column=1, columnspan=2, sticky='w', padx=8)
+
+        self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
+                                justify='left')
+        self.status.grid(row=8, column=0, columnspan=3, sticky='w', pady=(10, 0))
         self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
-        self.preview.grid(row=4, column=0, columnspan=3, sticky='w', pady=(8, 0))
-        self.value.trace_add('write', lambda *_: self._update_preview())
+        self.preview.grid(row=9, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
-        btns.grid(row=5, column=0, columnspan=3, sticky='e', pady=(14, 0))
+        btns.grid(row=10, column=0, columnspan=3, sticky='e', pady=(14, 0))
         ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
         ttk.Button(btns, text='Сохранить', command=self._ok).pack(side='right')
 
+        self.value.trace_add('write', lambda *_: self._refresh())
+
         self._prefill()
-        entry.focus_set()
+        self.entry.focus_set()
+        self.entry.select_range(0, 'end')
         self.transient(master)
         self.grab_set()
 
-    def _prefill(self):
-        r, kind = self.record, self.kind.get()
-        self.value.set(valuefmt.to_text(kind, r.data))
-        self._update_preview()
+    def _on_choice(self, _event=None):
+        if not self.choice:
+            return
+        idx = self.choice.current()
+        if 0 <= idx < len(self.hint.choices):
+            self.value.set(self.hint.choices[idx][0])
 
-    def _encode(self):
+    def _prefill(self):
+        self.value.set(valuefmt.to_text(self.kind.get(), self.record.data))
+
+    def _raw(self):
+        """Данные ровно как введены, без автодополнения."""
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
             return None
 
-    def _update_preview(self):
+    def _encode(self):
+        """Данные с учётом автодополнения до ожидаемого размера."""
+        try:
+            data = valuefmt.encode(self.kind.get(), self.value.get())
+        except ValueError:
+            return None
+        want = expected_size(self.record.id)
+        if data and want and len(data) < want and self.pad_var.get():
+            data = data.ljust(want, b'\x00')
+            # у 3001 последний байт — тип сервера: сохраняем прежний
+            if self.record.id == 3001 and len(self.record.data) >= 35:
+                data = data[:34] + self.record.data[34:35]
+        return data
+
+    def _refresh(self):
+        """Проверка при каждом нажатии клавиши."""
         data = self._encode()
         if data is None:
-            self.preview.config(text='некорректное значение', foreground='#b00')
+            self.status.config(text='Значение не разбирается в выбранном типе',
+                               foreground='#b00')
+            self.preview.config(text='')
+            self._notes = []
+            return
+        if not data:
+            self.status.config(text='Пустое значение недопустимо', foreground='#b00')
+            self.preview.config(text='')
+            self._notes = []
+            return
+
+        self._notes = check_edit(self.vsf, self.record.id, self.record.subid, data)
+        want = expected_size(self.record.id)
+        size_note = ''
+        if want is not None and len(data) != want:
+            size_note = f'размер {len(data)} вместо ожидаемого {want}'
+
+        if self._notes:
+            self.status.config(text='⚠ ' + '; '.join(self._notes[:2]), foreground='#b60')
+        elif size_note:
+            self.status.config(text=f'⚠ {size_note} — проверьте, так ли задумано',
+                               foreground='#b60')
         else:
-            self.preview.config(
-                text=f'будет записано: {data.hex(" ")}   ({len(data)} байт)',
-                foreground='#444')
+            self.status.config(text='✓ значение корректно', foreground='#1a7f37')
+
+        tail = f'   ·   ожидается {want} байт' if want is not None else ''
+        if size_note:
+            tail = ''
+        self.preview.config(text=f'будет записано: {data.hex(" ")}   ({len(data)} байт){tail}')
+
+        # подсветка выбора, если он есть
+        if self.choice and self.hint.choices:
+            for i, (val, _label) in enumerate(self.hint.choices):
+                if val == self.value.get().strip():
+                    self.choice.current(i)
+                    break
 
     def _ok(self):
         data = self._encode()
@@ -99,6 +193,13 @@ class ValueDialog(tk.Toplevel):
         if not data:
             messagebox.showerror('Ошибка', 'Пустое значение недопустимо', parent=self)
             return
+        if self._notes:
+            head = '\n'.join('• ' + n for n in self._notes[:6])
+            if not messagebox.askyesno(
+                    'Замечание по значению',
+                    'Конфигуратор счёл бы это значение некорректным:\n\n'
+                    + head + '\n\nЗаписать всё равно?', parent=self):
+                return
         self.result = data
         self.destroy()
 
@@ -139,16 +240,29 @@ class NewRecordDialog(tk.Toplevel):
         ttk.Label(body, text='Значение:').grid(row=3, column=0, sticky='w', pady=(8, 0))
         self.value = tk.StringVar()
         e_val = ttk.Entry(body, textvariable=self.value, width=48)
-        e_val.grid(row=3, column=1, columnspan=2, sticky='we', padx=8, pady=(8, 0))
+        e_val.grid(row=3, column=1, sticky='we', padx=8, pady=(8, 0))
+
+        # подсказка «что вводить» + кнопка подстановки примера
+        self.hint_line = ttk.Label(body, text='', foreground='#555', wraplength=460,
+                                   justify='left')
+        self.hint_line.grid(row=4, column=0, columnspan=3, sticky='w', pady=(6, 0))
+        self.example_btn = ttk.Button(body, text='Подставить пример',
+                                      command=self._use_example)
+        self.example_btn.grid(row=5, column=0, columnspan=3, sticky='w', pady=(4, 0))
+
+        self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
+                                justify='left')
+        self.status.grid(row=6, column=0, columnspan=3, sticky='w', pady=(8, 0))
 
         self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
-        self.preview.grid(row=4, column=0, columnspan=3, sticky='w', pady=(8, 0))
+        self.preview.grid(row=7, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
-        btns.grid(row=5, column=0, columnspan=3, sticky='e', pady=(14, 0))
+        btns.grid(row=8, column=0, columnspan=3, sticky='e', pady=(14, 0))
         ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
         ttk.Button(btns, text='Добавить', command=self._ok).pack(side='right')
 
+        self._notes: list[str] = []
         self.id_var.trace_add('write', lambda *_: self._update())
         self.sub_var.trace_add('write', lambda *_: self._update())
         self.kind.trace_add('write', lambda *_: self._update())
@@ -158,6 +272,16 @@ class NewRecordDialog(tk.Toplevel):
         self.transient(master)
         self.grab_set()
         self._update()
+
+    def _use_example(self):
+        ids = self._parse_ids()
+        if ids is None:
+            return
+        h = hint_for(ids[0], ids[1])
+        if not h.example:
+            return
+        self.kind.set(h.kind)
+        self.value.set(h.example)
 
     def _parse_ids(self):
         try:
@@ -173,23 +297,59 @@ class NewRecordDialog(tk.Toplevel):
         ids = self._parse_ids()
         if ids is None:
             self.id_hint.config(text='нужно целое 0…65535', foreground='#b00')
+            self.hint_line.config(text='')
+            self.status.config(text='')
             self.preview.config(text='')
+            self.example_btn.state(['disabled'])
+            self._notes = []
             return
         rid, sub = ids
         nm = setting_name(rid, marked=False)
         self.id_hint.config(
             text=nm or 'нет в таблице известных',
             foreground='#444' if nm else '#b60')
+
+        h = hint_for(rid, sub)
+        want = expected_size(rid)
+        parts = []
+        if h.text:
+            parts.append(h.text)
+        if want is not None:
+            parts.append(f'ожидаемый размер: {want} байт')
+        parts.append(f'подсказка по типу: {h.kind}' if h.text else '')
+        self.hint_line.config(text='  ·  '.join(p for p in parts if p))
+        self.example_btn.state(['!disabled'] if h.example else ['disabled'])
+
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError as e:
-            self.preview.config(text=f'некорректное значение: {e}', foreground='#b00')
+            self.status.config(text=f'значение не разбирается: {e}', foreground='#b00')
+            self.preview.config(text='')
+            self._notes = []
             return
+        if not data:
+            self.status.config(text='пустое значение недопустимо', foreground='#b00')
+            self.preview.config(text='')
+            self._notes = []
+            return
+
+        padded = False
+        if want is not None and len(data) < want:
+            data = data.ljust(want, b'\x00')
+            padded = True
+
+        self._notes = check_edit(self.vsf, rid, sub, data)
         busy = self.vsf.get(rid, sub) is not None
-        mark = '  ВНИМАНИЕ: такая запись уже есть' if busy else ''
-        self.preview.config(
-            text=f'будет записано: {data.hex(" ")} ({len(data)} байт){mark}',
-            foreground='#b60' if busy else '#444')
+        if self._notes:
+            self.status.config(text='⚠ ' + '; '.join(self._notes[:2]), foreground='#b60')
+        elif want is not None and len(data) != want:
+            self.status.config(text=f'⚠ размер {len(data)} вместо ожидаемого {want}',
+                               foreground='#b60')
+        elif busy:
+            self.status.config(text='такая запись уже есть — будет замена', foreground='#b60')
+        else:
+            self.status.config(text='✓ значение корректно', foreground='#1a7f37')
+        self.preview.config(text=f'будет записано: {data.hex(" ")} ({len(data)} байт)')
 
     def _ok(self):
         ids = self._parse_ids()
@@ -205,6 +365,13 @@ class NewRecordDialog(tk.Toplevel):
         if not data:
             messagebox.showerror('Ошибка', 'Пустое значение недопустимо', parent=self)
             return
+        if self._notes:
+            head = '\n'.join('• ' + n for n in self._notes[:6])
+            if not messagebox.askyesno(
+                    'Замечание по значению',
+                    'Конфигуратор счёл бы это значение некорректным:\n\n'
+                    + head + '\n\nДобавить всё равно?', parent=self):
+                return
         if self.vsf.get(rid, sub) is not None:
             if not messagebox.askyesno('Запись уже есть',
                                        f'id={rid} subid={sub} уже существует. Заменить?',
@@ -498,7 +665,7 @@ class App(ttk.Frame):
         if rec is None:
             messagebox.showinfo('Правка', 'Сначала выберите запись', parent=self.master)
             return
-        dlg = ValueDialog(self.master, rec)
+        dlg = ValueDialog(self.master, rec, self.vsf)
         self.master.wait_window(dlg)
         if dlg.result is None:
             return
@@ -688,4 +855,8 @@ def run(path: str | None = None):
 
 if __name__ == '__main__':
     run(sys.argv[1] if len(sys.argv) > 1 else None)
+
+
+
+
 
