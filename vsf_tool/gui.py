@@ -116,9 +116,10 @@ class ValueDialog(tk.Toplevel):
                                            sticky='w', pady=(0, 2))
 
         ttk.Label(body, text='Сейчас:', foreground='#777').grid(row=2, column=0, sticky='nw')
-        ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9),
-                  wraplength=520, justify='left').grid(
-            row=2, column=1, columnspan=2, sticky='w', padx=8)
+        self.current = _make_preview(body, self.cget('background'))
+        self.current.grid(row=2, column=1, columnspan=2, sticky='w', padx=8)
+        _show_preview(self.current, '', record.data,
+                      f'   ({len(record.data)} байт)', record.data)
 
         if self.special == '3001':
             self._build_3001(body, 3)
@@ -1086,6 +1087,12 @@ class ValueDialog(tk.Toplevel):
         _show_preview(self.preview, 'будет записано: ', data,
                       f'   ({len(data)} байт){tail}',
                       self.record.data if self.record else b'')
+        if hasattr(self, 'current'):
+            top = int(self.current.cget('height'))
+            bottom = int(self.preview.cget('height'))
+            same = max(top, bottom)
+            self.current.configure(height=same)
+            self.preview.configure(height=same)
 
         if not self.special and self.choice and self.hint.choices:
             for i, (val, _label) in enumerate(self.hint.choices):
