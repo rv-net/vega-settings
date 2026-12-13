@@ -419,6 +419,24 @@ class ValueDialog(tk.Toplevel):
         clean = clean[:16]
         return ' '.join(clean[i:i + 2] for i in range(0, len(clean), 2))
 
+    @staticmethod
+    def _valid_hex(candidate: str) -> bool:
+        """Разрешать ввод только hex и не больше 8 байт.
+
+        Проверка стоит на самом поле, поэтому лишнее просто не появляется —
+        курсор и выделение при этом не трогаются.
+        """
+        clean = candidate.replace(' ', '')
+        return len(clean) <= 16 and all(
+            ch in '0123456789abcdefABCDEF' for ch in clean)
+
+    def _normalize_hex(self, var):
+        """Разложить по парам, когда пользователь вышел из поля."""
+        current = var.get()
+        formatted = self._format_hex(current)
+        if formatted != current:
+            var.set(formatted)
+
     def _build_5502(self, body, row):
         """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра.
 
@@ -465,7 +483,6 @@ class ValueDialog(tk.Toplevel):
             delay = tk.StringVar(value=str(frame['delay']))
             count = tk.StringVar(value=str(frame['count']))
             payload = tk.StringVar(value=self._format_hex(frame['data'].hex()))
-            payload.trace_add('write', lambda *_, v=payload: self._tidy_hex(v))
 
             widgets = []
             widgets.append(ttk.Label(box, text=f'{i + 1}.'))
@@ -483,10 +500,15 @@ class ValueDialog(tk.Toplevel):
             widgets[-1].grid(row=base, column=5, sticky='w')
             widgets.append(ttk.Label(box, text='данные:', foreground='#555'))
             widgets[-1].grid(row=base + 1, column=0, sticky='e')
-            widgets.append(ttk.Entry(box, textvariable=payload, width=26,
-                                     font=('Consolas', 9)))
-            widgets[-1].grid(row=base + 1, column=1, columnspan=5, sticky='w',
-                             padx=2, pady=(0, 6))
+            entry = ttk.Entry(box, textvariable=payload, width=26,
+                              font=('Consolas', 9),
+                              validate='key',
+                              validatecommand=(self.register(self._valid_hex), '%P'))
+            entry.bind('<FocusOut>', lambda e, v=payload: self._normalize_hex(v))
+            entry.bind('<Return>', lambda e, v=payload: self._normalize_hex(v))
+            entry.grid(row=base + 1, column=1, columnspan=5, sticky='w',
+                       padx=2, pady=(0, 6))
+            widgets.append(entry)
             self.cs_rows.append((bus, can_id, dlc, delay, count, payload))
             self._cs_widgets.append(widgets)
             self._cs_empty.append(not frame['can_id'] and not any(frame['data'])
@@ -561,14 +583,12 @@ class ValueDialog(tk.Toplevel):
             except ValueError:
                 self._error = f'кадр {i}: проверьте числа (ID — шестнадцатеричный)'
                 return None
-            body_bytes = payload.get().replace(' ', '')
+            body_bytes = ''.join(ch for ch in payload.get()
+                                 if ch in '0123456789abcdefABCDEF')
             if len(body_bytes) % 2:
-                body_bytes = '0' + body_bytes
-            try:
-                data_v = bytes.fromhex(body_bytes)
-            except ValueError:
-                self._error = f'кадр {i}: данные должны быть записаны в hex'
+                self._error = f'кадр {i}: нечётное число hex-символов'
                 return None
+            data_v = bytes.fromhex(body_bytes)
             if len(data_v) != 8:
                 self._error = f'кадр {i}: данных {len(data_v)} байт, нужно 8'
                 return None
