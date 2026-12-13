@@ -279,8 +279,10 @@ class ValueDialog(tk.Toplevel):
         if a2:
             body += a2.encode('cp1251', 'replace') + b'\x00'
         if len(body) > 32:
-            self._error = (f'адреса вместе занимают {len(body)} байт, '
-                           f'а поле — 32: сократите адрес или уберите второй')
+            self._error = (f'адреса вместе занимают {len(body)} байт, а поле — 32. '
+                           f'Конфигуратор в такой ситуации молча сохраняет только '
+                           f'первый адрес; здесь — отказ. Сократите адрес или '
+                           f'уберите второй.')
             return None
         return body.ljust(32, b'\x00') + struct.pack('<H', period) + bytes([proto])
 
@@ -1012,6 +1014,7 @@ def run(path: str | None = None):
 
 if __name__ == '__main__':
     run(sys.argv[1] if len(sys.argv) > 1 else None)
+
 
 
 
