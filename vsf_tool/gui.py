@@ -591,6 +591,9 @@ class App(ttk.Frame):
                        command=self.delete_selected)
         em.add_separator()
         em.add_command(label='Показать hex-дамп', command=self.show_hex_selected)
+        em.add_separator()
+        em.add_command(label='Таблица блока…', accelerator='Ctrl+T',
+                       command=self.open_table)
         m.add_cascade(label='Правка', menu=em)
 
         hm = tk.Menu(m, tearoff=0)
@@ -599,6 +602,7 @@ class App(ttk.Frame):
         self.master.config(menu=m)
         self.master.bind('<Control-o>', lambda e: self.open_dialog())
         self.master.bind('<Control-s>', lambda e: self.save())
+        self.master.bind('<Control-t>', lambda e: self.open_table())
 
     def _build_toolbar(self):
         bar = ttk.Frame(self, padding=(8, 6))
@@ -1083,6 +1087,20 @@ class App(ttk.Frame):
         self.refresh_blocks()
         if self.vsf:
             self.status.set(self._status_line())
+
+    def open_table(self):
+        """Открыть таблицу текущего блока — как вкладка в конфигураторе."""
+        if not self.vsf:
+            return
+        rid = getattr(self, 'current_block', None)
+        if rid is None:
+            sel = self.tree_blocks.selection()
+            if not sel:
+                messagebox.showinfo('Таблица', 'Сначала выберите настройку слева.')
+                return
+            rid = int(sel[0])
+        from .table import BlockTable
+        BlockTable(self.master, self, rid)
 
     def about(self):
         messagebox.showinfo(
