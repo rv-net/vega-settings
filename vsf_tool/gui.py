@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from .codec import VsfFile, Record, HeaderPolicy, VsfError
 from .decode import describe, hexdump, setting_name, one_line
 from . import valuefmt
+from .validate import check_records
 from .version import __version__, APP_NAME, HOMEPAGE
 
 APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vsf'
@@ -509,11 +510,28 @@ class App(ttk.Frame):
                         f'изменена запись id={rec.id} subid={rec.subid}   |   [изменено, не сохранено]')
 
     # ------------------------------------------------------------- сохранение
+    def _confirm_values(self) -> bool:
+        """Спросить, если в файле есть замечания по значениям."""
+        if not self.vsf:
+            return True
+        notes = check_records(self.vsf.records)
+        if not notes:
+            return True
+        head = '\n'.join('• ' + n for n in notes[:8])
+        if len(notes) > 8:
+            head += f'\n… ещё {len(notes) - 8}'
+        return messagebox.askyesno(
+            'Замечания по значениям',
+            'Конфигуратор счёл бы эти настройки некорректными:\n\n'
+            + head + '\n\nСохранить всё равно?')
+
     def save(self):
         if not self.vsf:
             return
         if not self.path:
             return self.save_as()
+        if not self._confirm_values():
+            return
         try:
             self.vsf.save(self.path)
         except (OSError, VsfError) as e:
@@ -530,6 +548,8 @@ class App(ttk.Frame):
             initialfile=os.path.basename(self.path or 'settings.vsf'),
             filetypes=[('Настройки Vega', '*.vsf'), ('Все файлы', '*.*')])
         if not path:
+            return
+        if not self._confirm_values():
             return
         try:
             self.vsf.save(path)
@@ -668,3 +688,4 @@ def run(path: str | None = None):
 
 if __name__ == '__main__':
     run(sys.argv[1] if len(sys.argv) > 1 else None)
+

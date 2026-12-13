@@ -27,6 +27,7 @@ from .codec import VsfFile, Record, HeaderPolicy, VsfError
 from .decode import describe, one_line, hexdump, setting_name
 from . import names as _names
 from . import valuefmt
+from .validate import check_records
 from .version import __version__, APP_NAME
 
 
@@ -214,6 +215,17 @@ def _header_policy(a) -> HeaderPolicy:
     die(f'непонятный --header: {mode} (recompute | preserve | zero | 16 hex-цифр)')
 
 
+def _print_notes(v, rid: int, sub: int):
+    """Напечатать замечания валидатора по изменённой записи.
+
+    Для 3108 проверка требует весь набор флагов GNSS, поэтому берём все записи
+    этого id, а не только изменённую.
+    """
+    notes = check_records([r for r in v.records if r.id == rid])
+    for n in notes:
+        print(f'  замечание: {n}')
+
+
 def cmd_add(a):
     """добавить новую запись (новый id или новый subid)"""
     v = load(a.file)
@@ -231,6 +243,7 @@ def cmd_add(a):
         print('  внимание: такого id нет в таблице известных настроек —')
         print('  устройство/конфигуратор может его проигнорировать')
     print(f'  данные: {data.hex(" ")} ({len(data)} байт)')
+    _print_notes(v, a.id, sub)
     print(f'записано: {out} ({len(v.to_bytes())} байт, {len(v.records)} записей)')
     ok = v.signature_ok()
     print(f'  подпись пересчитана: {"верна" if ok else "ОШИБКА"}')
@@ -266,6 +279,7 @@ def cmd_set(a):
     print(f'изменено: id={a.id} subid={sub}{" (" + nm + ")" if nm else ""}')
     print(f'  было : {existing.data.hex(" ") if existing else "—"}')
     print(f'  стало: {data.hex(" ")}')
+    _print_notes(v, a.id, sub)
     print(f'записано: {out} ({len(v.to_bytes())} байт)')
     print(f'  подпись пересчитана: {"верна" if v.signature_ok() else "ОШИБКА"}')
 
@@ -324,6 +338,15 @@ def cmd_verify(a):
         out.extend('  - ' + p for p in problems)
     else:
         out.append('Структура корректна.')
+    # проверка значений по правилам из конфигуратора
+    notes = check_records(v.records)
+    if notes:
+        out.append(f'Замечания по значениям: {len(notes)}')
+        out.extend('  - ' + p for p in notes[:20])
+        if len(notes) > 20:
+            out.append(f'  … ещё {len(notes) - 20}')
+    else:
+        out.append('Значения известных настроек корректны.')
     # проверка round-trip
     try:
         again = VsfFile.from_bytes(v.to_bytes())
