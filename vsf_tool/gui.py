@@ -52,9 +52,12 @@ def _show_preview(view, prefix: str, data, tail: str = '', original: bytes = b''
             if i != len(data) - 1:
                 view.insert('end', ' ')
     view.insert('end', tail)
-    # высота по содержимому: 82 байта в hex — это три строки, а не две
+    # высота по содержимому: считаем по реальной ширине поля, иначе хвост
+    # строки (размер в байтах) уезжает за нижнюю границу и не виден
     total = len(prefix) + (3 * len(data) if data else 0) + len(tail)
-    view.configure(height=max(1, min(6, (total + 95) // 96)))
+    per_line = max(20, int(view.cget('width')))
+    lines = (total + per_line - 1) // per_line
+    view.configure(height=max(1, min(9, lines)))
     view.configure(state='disabled')
 
 
