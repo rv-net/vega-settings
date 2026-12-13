@@ -133,6 +133,8 @@ vsf.exe list   file.vsf          # все записи с расшифровко
 vsf.exe dump   file.vsf --id 3001
 vsf.exe diff   a.vsf b.vsf       # что отличается между дампами
 vsf.exe verify file.vsf          # структура + подпись + round-trip
+vsf.exe params file.vsf          # что и как передаётся (3004 по датчикам)
+vsf.exe sensors --find топли     # таблица датчиков из конфигуратора
 ```
 
 Из исходников — то же самое:

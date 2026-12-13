@@ -359,27 +359,63 @@ def cmd_verify(a):
     emit('\n'.join(out), a.out)
 
 
+def cmd_sensors(a):
+    """Список датчиков из таблицы конфигуратора (номер = subid в 3004)."""
+    from . import sensors as S
+
+    needle = (a.find or '').lower()
+    rows = [(num, rus, eng) for num, (rus, eng) in sorted(S.SENSORS.items())
+            if not needle or needle in rus.lower() or needle in eng.lower()
+            or needle == str(num)]
+    lines = [f'{"номер":>6}  {"датчик":<34} английское имя', '-' * 78]
+    for num, rus, eng in rows:
+        lines.append(f'{num:6d}  {rus[:34]:<34} {eng}')
+    lines.append('')
+    lines.append(f'всего: {len(rows)} из {len(S.SENSORS)}')
+    emit('\n'.join(lines), a.out)
+
+
 def cmd_params(a):
+    """Что и как передаётся: блок 3004 по датчикам и параметры CAN (5500)."""
+    from . import sensors as S
+
     v = load(a.file)
-    tx = {r.subid: r.data for r in v.records if r.id == 3004}
-    lines = [f'{"sub":>4} {"id":>5} {"3004":<12} {"период":>6}  имя параметра']
+    tx = [r for r in v.find(3004)]
+
+    lines = ['Настройки передачи датчиков (3004): subid — номер датчика', '']
+    lines.append(f'{"номер":>6}  {"вкл":>3}  {"период":>6}  датчик')
     lines.append('-' * 78)
-    n = 0
-    for r in v.records:
-        if r.id != 5500 or r.size < 12:
+    on_count = 0
+    for r in sorted(tx, key=lambda x: x.subid):
+        d = r.data
+        if len(d) < 4:
             continue
+        num = r.subid
+        name = S.name(num) or S.english(num) or '—'
+        mark = 'да' if d[0] else ''
+        if d[0]:
+            on_count += 1
+        lines.append(f'{num:6d}  {mark:>3}  {d[1]:6d}  {name}')
+    lines.append('-' * 78)
+    lines.append(f'датчиков в файле: {len(tx)}, включено: {on_count}')
+
+    can = [r for r in v.find(5500) if r.size >= 12]
+    named = []
+    for r in sorted(can, key=lambda x: x.subid):
         pid = struct.unpack_from('<H', r.data, 9)[0]
         nul = r.data.find(b'\x00', 11)
         name = r.data[11:nul if nul > 0 else len(r.data)].decode('cp1251', 'replace')
-        if not name:
-            continue
-        val = tx.get(pid)
-        vs = val.hex(' ') if val else '—'
-        per = struct.unpack_from('<H', val, 1)[0] if val and len(val) >= 3 else ''
-        lines.append(f'{r.subid:4d} {pid:5d} {vs:<12} {per:>6}  {name}')
-        n += 1
-    lines.append('-' * 78)
-    lines.append(f'именованных параметров: {n}')
+        if name:
+            named.append((r.subid, pid, name))
+    if named:
+        lines += ['', 'Параметры CAN (5500):', '']
+        lines.append(f'{"subid":>6}  {"id":>6}  имя')
+        lines.append('-' * 78)
+        for sub, pid, name in named:
+            lines.append(f'{sub:6d}  {pid:6d}  {name}')
+        lines.append('-' * 78)
+        lines.append(f'именованных параметров: {len(named)}')
+
     emit('\n'.join(lines), a.out)
 
 
@@ -501,6 +537,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add('params', cmd_params, 'параметры 5500 + режим передачи 3004')
     sp.add_argument('file')
+    sp.add_argument('--out')
+
+    sp = add('sensors', cmd_sensors, 'таблица датчиков из конфигуратора')
+    sp.add_argument('--find', help='фильтр по имени или номеру')
     sp.add_argument('--out')
 
     sp = add('csv', cmd_csv, 'выгрузить в CSV')
