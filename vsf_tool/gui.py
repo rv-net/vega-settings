@@ -353,13 +353,21 @@ class ValueDialog(tk.Toplevel):
         return bytes([on, period, f2, f3])
 
     def _build_4001(self, body, row):
-        """Сценарий: два условия, режим, действия и CAN-скрипт."""
+        """Сценарий: два условия, режим, действия и CAN-скрипт.
+
+        Всё лежит во внутреннем фрейме: иначе строки формы наезжают на
+        строку состояния и предпросмотр, которые занимают фиксированные
+        позиции в сетке диалога.
+        """
         import struct as _struct
         from .decode import SCENARIO_COMPARISONS, decode_scenario
         sc = decode_scenario(self.record.data)
 
-        ttk.Label(body, text='Условия', font=('Segoe UI', 10, 'bold')).grid(
-            row=row, column=0, columnspan=4, sticky='w', pady=(10, 0))
+        box = ttk.Frame(body)
+        box.grid(row=row, column=0, columnspan=3, sticky='we', pady=(10, 0))
+
+        ttk.Label(box, text='Условия', font=('Segoe UI', 10, 'bold')).grid(
+            row=0, column=0, columnspan=4, sticky='w')
         self.sc_cond = []
         for i in range(2):
             cond = sc['conditions'][i]
@@ -367,50 +375,51 @@ class ValueDialog(tk.Toplevel):
             cmp_code = tk.StringVar(
                 value='' if not cond else SCENARIO_COMPARISONS[cond['comparison']])
             value = tk.StringVar(value='' if not cond else f'{cond["value"]:g}')
-            ttk.Label(body, text=f'{i + 1}.').grid(row=row + 1 + i, column=0, sticky='e')
-            self._attach_uint(ttk.Entry(body, textvariable=sensor, width=8), 65535).grid(
-                row=row + 1 + i, column=1, sticky='w', padx=(4, 4))
-            ttk.Combobox(body, textvariable=cmp_code, state='readonly', width=16,
+            ttk.Label(box, text=f'{i + 1}.').grid(row=1 + i, column=0, sticky='e')
+            ttk.Entry(box, textvariable=sensor, width=8).grid(
+                row=1 + i, column=1, sticky='w', padx=(4, 4), pady=2)
+            ttk.Combobox(box, textvariable=cmp_code, state='readonly', width=16,
                          values=list(SCENARIO_COMPARISONS.values())).grid(
-                row=row + 1 + i, column=2, sticky='w')
-            self._attach_float(ttk.Entry(body, textvariable=value, width=10)).grid(
-                row=row + 1 + i, column=3, sticky='w', padx=4)
+                row=1 + i, column=2, sticky='w')
+            ttk.Entry(box, textvariable=value, width=10).grid(
+                row=1 + i, column=3, sticky='w', padx=4)
             self.sc_cond.append((sensor, cmp_code, value))
-        ttk.Label(body, text='номер датчика, сравнение, порог; пусто — условие не используется',
-                  foreground='#999').grid(row=row + 3, column=1, columnspan=3, sticky='w')
+        ttk.Label(box, text='номер датчика, сравнение, порог; пусто — условие не используется',
+                  foreground='#999').grid(row=3, column=1, columnspan=3, sticky='w')
 
         self.sc_match = tk.StringVar(value='все' if sc['match'] == 'all' else 'любое')
-        ttk.Label(body, text='Выполнять:').grid(row=row + 4, column=0, sticky='w', pady=(8, 0))
-        ttk.Combobox(body, textvariable=self.sc_match, state='readonly', width=10,
-                     values=['любое', 'все']).grid(row=row + 4, column=1, sticky='w')
+        ttk.Label(box, text='Выполнять:').grid(row=4, column=0, sticky='w', pady=(10, 0))
+        ttk.Combobox(box, textvariable=self.sc_match, state='readonly', width=10,
+                     values=['любое', 'все']).grid(row=4, column=1, sticky='w', pady=(10, 0))
 
-        ttk.Label(body, text='Действия', font=('Segoe UI', 10, 'bold')).grid(
-            row=row + 5, column=0, columnspan=4, sticky='w', pady=(10, 0))
-        ttk.Label(body, text='выход').grid(row=row + 6, column=0, sticky='w')
-        ttk.Label(body, text='секунд').grid(row=row + 6, column=2, sticky='w')
+        ttk.Label(box, text='Действия', font=('Segoe UI', 10, 'bold')).grid(
+            row=5, column=0, columnspan=4, sticky='w', pady=(12, 0))
+        ttk.Label(box, text='выход', foreground='#555').grid(row=6, column=1, sticky='w')
+        ttk.Label(box, text='секунд', foreground='#555').grid(row=6, column=2, sticky='w')
         self.sc_on = tk.StringVar(value=str(sc['on']))
         self.sc_on_s = tk.StringVar(value=str(sc['on_s']))
         self.sc_off = tk.StringVar(value=str(sc['off']))
         self.sc_off_s = tk.StringVar(value=str(sc['off_s']))
-        ttk.Label(body, text='Включить:').grid(row=row + 7, column=0, sticky='w')
-        self._attach_uint(ttk.Entry(body, textvariable=self.sc_on, width=6), 15).grid(row=row + 7, column=1, sticky='w')
-        self._attach_uint(ttk.Entry(body, textvariable=self.sc_on_s, width=6), 255).grid(row=row + 7, column=2, sticky='w')
-        ttk.Label(body, text='Выключить:').grid(row=row + 8, column=0, sticky='w')
-        self._attach_uint(ttk.Entry(body, textvariable=self.sc_off, width=6), 15).grid(row=row + 8, column=1, sticky='w')
-        self._attach_uint(ttk.Entry(body, textvariable=self.sc_off_s, width=6), 255).grid(row=row + 8, column=2, sticky='w')
-        ttk.Label(body, text='0 — не трогать; секунды 0 — без таймера',
-                  foreground='#999').grid(row=row + 9, column=1, columnspan=3, sticky='w')
+        ttk.Label(box, text='Включить:').grid(row=7, column=0, sticky='w')
+        ttk.Entry(box, textvariable=self.sc_on, width=6).grid(
+            row=7, column=1, sticky='w', padx=(4, 4), pady=2)
+        ttk.Entry(box, textvariable=self.sc_on_s, width=6).grid(row=7, column=2, sticky='w')
+        ttk.Label(box, text='Выключить:').grid(row=8, column=0, sticky='w')
+        ttk.Entry(box, textvariable=self.sc_off, width=6).grid(
+            row=8, column=1, sticky='w', padx=(4, 4), pady=2)
+        ttk.Entry(box, textvariable=self.sc_off_s, width=6).grid(row=8, column=2, sticky='w')
+        ttk.Label(box, text='0 — не трогать; секунды 0 — без таймера',
+                  foreground='#999').grid(row=9, column=1, columnspan=3, sticky='w')
 
         self.sc_slot = tk.StringVar(value='' if sc['slot'] is None else str(sc['slot'] + 1))
-        ttk.Label(body, text='CAN-скрипт:').grid(row=row + 10, column=0, sticky='w', pady=(8, 0))
-        ttk.Combobox(body, textvariable=self.sc_slot, state='readonly', width=8,
+        ttk.Label(box, text='CAN-скрипт:').grid(row=10, column=0, sticky='w', pady=(10, 0))
+        ttk.Combobox(box, textvariable=self.sc_slot, state='readonly', width=8,
                      values=[''] + [str(n) for n in range(1, 9)]).grid(
-            row=row + 10, column=1, sticky='w')
+            row=10, column=1, sticky='w', pady=(10, 0))
 
         self._error = ''
         for var in [self.sc_match, self.sc_on, self.sc_on_s, self.sc_off,
                     self.sc_off_s, self.sc_slot] + [v for t in self.sc_cond for v in t]:
-            self._track_undo(var)
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
 
@@ -1091,7 +1100,7 @@ class ValueDialog(tk.Toplevel):
 
         tail = ''
         if want is not None and len(data) == want:
-            tail = f'   ·   ожидается {want} байт'
+            tail = ''            # размер совпадает — подсказка только шумит
         _show_preview(self.preview, '', data,
                       f'   ({len(data)} байт){tail}',
                       self.record.data if self.record else b'')
