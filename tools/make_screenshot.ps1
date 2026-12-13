@@ -1,4 +1,4 @@
-# Снимает только окно приложения (без рабочего стола и тени) -> docs/screenshot.png
+# Снимает только окно приложения (без рабочего стола и тени) -> docs/window.png
 #
 #   pwsh -File make_screenshot.ps1 -Source sample.vsf
 #
