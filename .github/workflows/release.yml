@@ -53,6 +53,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vega-settings
+          retention-days: 3
           path: |
             dist/VegaSettings-*.zip
             dist/vsf-*.zip
@@ -71,4 +72,20 @@ jobs:
             gh release create $tag --title "Vega Settings $tag" --notes "См. CHANGELOG.md"
           }
           gh release upload $tag "dist\VegaSettings-$v.zip" "dist\vsf-$v.zip" "dist\SHA256SUMS.txt" --clobber
+
+      - name: Оставить два последних релиза
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $keep = 2
+          $rows = gh release list --limit 100 --json tagName,createdAt --jq '.[] | "\(.createdAt)|\(.tagName)"'
+          $drop = $rows | Sort-Object -Descending | Select-Object -Skip $keep
+          if (-not $drop) { Write-Host 'удалять нечего'; exit 0 }
+          foreach ($row in $drop) {
+            $tag = $row.Split('|')[1]
+            Write-Host "удаляю старый релиз $tag"
+            gh release delete $tag --yes --cleanup-tag
+          }
 
