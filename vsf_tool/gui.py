@@ -52,6 +52,8 @@ class ValueDialog(tk.Toplevel):
             self.special = '3004'
         elif record.id == 5500 and record.size == 84:
             self.special = 'can'
+        elif record.id == 5502 and record.size == 82:
+            self.special = 'can_script'
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -79,6 +81,8 @@ class ValueDialog(tk.Toplevel):
             self._build_3004(body, 3)
         elif self.special == 'can':
             self._build_5500(body, 3)
+        elif self.special == 'can_script':
+            self._build_5502(body, 3)
         else:
             self._build_generic(body, 3)
 
@@ -214,6 +218,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_3004()
         if self.special == 'can':
             return self._encode_5500()
+        if self.special == 'can_script':
+            return self._encode_5502()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -283,6 +289,126 @@ class ValueDialog(tk.Toplevel):
                 self._error = f'{name}: {value} не влезает в байт (0…255)'
                 return None
         return bytes([on, period, f2, f3])
+
+    def _build_5502(self, body, row):
+        """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра."""
+        from .decode import decode_can_script
+        script = decode_can_script(self.record.data)
+
+        head = ttk.Frame(body)
+        head.grid(row=row, column=0, columnspan=6, sticky='we', pady=(10, 0))
+        ttk.Label(head, text='Имя:').pack(side='left')
+        self.cs_name = tk.StringVar(value=script['name'])
+        ttk.Entry(head, textvariable=self.cs_name, width=22).pack(side='left', padx=6)
+        ttk.Label(head, text='Тип:').pack(side='left', padx=(10, 2))
+        self.cs_type = tk.StringVar(value=str(script['frame_type']))
+        ttk.Combobox(head, textvariable=self.cs_type, state='readonly', width=10,
+                     values=['1 — Standard', '2 — Extended']).pack(side='left')
+        self.cs_chain = tk.BooleanVar(value=script['chain_next'])
+        ttk.Checkbutton(head, text='запустить следующий',
+                        variable=self.cs_chain).pack(side='left', padx=10)
+        ttk.Label(head, text='Повторов:').pack(side='left', padx=(10, 2))
+        self.cs_repeat = tk.StringVar(value=str(script['repeat']))
+        ttk.Entry(head, textvariable=self.cs_repeat, width=4).pack(side='left')
+
+        cols = ('CAN', 'ID (hex)', 'DLC', 'Задержка, мс', 'Кол-во', 'Данные (8 байт)')
+        for c, title in enumerate(cols):
+            ttk.Label(body, text=title, foreground='#555').grid(
+                row=row + 1, column=c, sticky='w', pady=(10, 2))
+
+        self.cs_rows = []
+        for i, frame in enumerate(script['rows']):
+            bus = tk.StringVar(value=str(frame['bus']))
+            can_id = tk.StringVar(value=f'{frame["can_id"]:X}')
+            dlc = tk.StringVar(value=str(frame['dlc']))
+            delay = tk.StringVar(value=str(frame['delay']))
+            count = tk.StringVar(value=str(frame['count']))
+            payload = tk.StringVar(value=frame['data'].hex())
+            ttk.Label(body, text=f'{i + 1}.').grid(row=row + 2 + i, column=0, sticky='e')
+            ttk.Combobox(body, textvariable=bus, state='readonly', width=6,
+                         values=['1', '2', '3']).grid(row=row + 2 + i, column=1, sticky='w')
+            ttk.Entry(body, textvariable=can_id, width=9).grid(row=row + 2 + i, column=2, sticky='w')
+            ttk.Entry(body, textvariable=dlc, width=4).grid(row=row + 2 + i, column=3, sticky='w')
+            ttk.Entry(body, textvariable=delay, width=8).grid(row=row + 2 + i, column=4, sticky='w')
+            ttk.Entry(body, textvariable=count, width=5).grid(row=row + 2 + i, column=5, sticky='w')
+            ttk.Entry(body, textvariable=payload, width=20).grid(row=row + 2 + i, column=6, sticky='w')
+            self.cs_rows.append((bus, can_id, dlc, delay, count, payload))
+
+        self._error = ''
+        for var in [self.cs_name, self.cs_type, self.cs_repeat, self.cs_chain] + \
+                [v for row_vars in self.cs_rows for v in row_vars]:
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_5502(self):
+        from .decode import decode_can_script
+        self._error = ''
+        original = decode_can_script(self.record.data)
+        name = self.cs_name.get().encode('cp1251', 'replace')
+        if len(name) > 16:
+            self._error = f'имя занимает {len(name)} байт, а поле — 16'
+            return None
+        try:
+            frame_type = int(self.cs_type.get().split('—')[0].strip() or '1')
+            repeat = int(self.cs_repeat.get().strip() or '0')
+        except ValueError:
+            self._error = 'тип и количество повторов должны быть числами'
+            return None
+        if frame_type not in (1, 2):
+            self._error = 'тип фрейма: 1 (Standard) или 2 (Extended)'
+            return None
+        if not 0 <= repeat <= 255:
+            self._error = 'повторов: 0…255'
+            return None
+
+        rows = bytearray()
+        for i, (bus, can_id, dlc, delay, count, payload) in enumerate(self.cs_rows, 1):
+            try:
+                bus_v = int(bus.get())
+                id_v = int(can_id.get().strip() or '0', 16)
+                dlc_v = int(dlc.get().strip() or '0')
+                delay_v = int(delay.get().strip() or '0')
+                count_v = int(count.get().strip() or '0')
+            except ValueError:
+                self._error = f'кадр {i}: проверьте числа (ID — шестнадцатеричный)'
+                return None
+            body_bytes = payload.get().replace(' ', '')
+            if len(body_bytes) % 2:
+                body_bytes = '0' + body_bytes
+            try:
+                data_v = bytes.fromhex(body_bytes)
+            except ValueError:
+                self._error = f'кадр {i}: данные должны быть записаны в hex'
+                return None
+            if len(data_v) != 8:
+                self._error = f'кадр {i}: данных {len(data_v)} байт, нужно 8'
+                return None
+            if not 1 <= bus_v <= 3:
+                self._error = f'кадр {i}: интерфейс 1…3'
+                return None
+            if not 0 <= id_v <= 0x1FFFFFFF:
+                self._error = f'кадр {i}: ID {id_v:X} больше 29 бит'
+                return None
+            if not 0 <= dlc_v <= 8:
+                self._error = f'кадр {i}: DLC 0…8'
+                return None
+            if not 0 <= count_v <= 255:
+                self._error = f'кадр {i}: количество 0…255'
+                return None
+            if delay_v % 10 or not 10 <= delay_v <= 10230:
+                self._error = f'кадр {i}: задержка кратна 10 и не больше 10230'
+                return None
+            header = (dlc_v << 12) | ((delay_v // 10) << 2) | (bus_v - 1)
+            rows += header.to_bytes(2, 'little')
+            rows += id_v.to_bytes(4, 'little')
+            rows += bytes([count_v]) + data_v
+
+        out = bytearray(82)
+        out[:16] = name.ljust(16, b'\x00')
+        out[16] = ((frame_type & 3) << 5) | (0x80 if self.cs_chain.get() else 0)
+        out[17:77] = rows[:60]
+        out[77] = repeat
+        return bytes(out)
 
     def _build_5500(self, body, row):
         """Форма параметра CAN: тип, флаг, данные, id, имя, коэффициент."""
@@ -479,6 +605,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_3004()
         if self.special == 'can':
             return self._encode_5500()
+        if self.special == 'can_script':
+            return self._encode_5502()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
