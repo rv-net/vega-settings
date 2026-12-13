@@ -30,7 +30,8 @@ def _make_preview(parent, background: str):
     view = tk.Text(parent, height=2, wrap='word', font=('Consolas', 9),
                    foreground='#444', background=background,
                    relief='flat', borderwidth=0, highlightthickness=0)
-    view.tag_configure('changed', foreground='#1a7f37')
+    view.tag_configure('changed', foreground='#0a6b2d',
+                        background='#d8f0dd')
     view.configure(state='disabled')
     return view
 
