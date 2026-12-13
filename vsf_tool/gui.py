@@ -27,7 +27,7 @@ APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vs
 
 def _make_preview(parent, background: str):
     """Строка предпросмотра: умеет красить изменённые байты зелёным."""
-    view = tk.Text(parent, height=2, wrap='word', font=('Consolas', 9),
+    view = tk.Text(parent, height=2, width=60, wrap='word', font=('Consolas', 9),
                    foreground='#444', background=background,
                    relief='flat', borderwidth=0, highlightthickness=0)
     view.tag_configure('changed', foreground='#0a6b2d',
@@ -52,6 +52,9 @@ def _show_preview(view, prefix: str, data, tail: str = '', original: bytes = b''
             if i != len(data) - 1:
                 view.insert('end', ' ')
     view.insert('end', tail)
+    # высота по содержимому: 82 байта в hex — это три строки, а не две
+    total = len(prefix) + (3 * len(data) if data else 0) + len(tail)
+    view.configure(height=max(1, min(6, (total + 95) // 96)))
     view.configure(state='disabled')
 
 
@@ -670,9 +673,9 @@ class ValueDialog(tk.Toplevel):
         self._hex_insert = False
         self.cs_mode = tk.StringVar(value='замена')
         ttk.Label(box, textvariable=self.cs_mode, foreground='#1a7f37').grid(
-            row=1, column=6, sticky='w', padx=(10, 0))
+            row=10, column=2, sticky='w', padx=(20, 0))
         ttk.Label(box, text='Insert — вставка', foreground='#999').grid(
-            row=1, column=7, sticky='w', padx=(4, 0))
+            row=10, column=3, columnspan=3, sticky='w', padx=(6, 0))
 
         self.cs_rows = []
         self._cs_widgets = []
@@ -727,7 +730,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Checkbutton(box, text='показать пустые кадры',
                         variable=self.cs_show_empty,
                         command=self._toggle_empty).grid(
-            row=10, column=0, columnspan=6, sticky='w', pady=(4, 0))
+            row=10, column=0, columnspan=2, sticky='w', pady=(4, 0))
         self._toggle_empty()
 
         self._error = ''
