@@ -518,7 +518,8 @@ class ValueDialog(tk.Toplevel):
         var.trace_add('write', update)
 
     @staticmethod
-    def _overwrite_at(text: str, pos: int, char: str) -> tuple[str, int]:
+    def _overwrite_at(text: str, pos: int, char: str,
+                      limit: int | None = None) -> tuple[str, int]:
         """Вписать char на место символа под курсором.
 
         Возвращает новое значение с пробелами по парам и позицию курсора
@@ -528,6 +529,8 @@ class ValueDialog(tk.Toplevel):
         index = sum(1 for c in text[:pos] if c != ' ')
         if index < len(clean):
             clean[index] = char
+        elif limit is not None and len(clean) >= limit:
+            return text, pos            # место кончилось — не пускаем
         else:
             clean.append(char)
         joined = ''.join(clean)
@@ -543,7 +546,7 @@ class ValueDialog(tk.Toplevel):
                 seen += 1
         return new, place
 
-    def _hex_overwrite(self, entry, var):
+    def _hex_overwrite(self, entry, var, limit: int | None = None):
         """Hex-поле: по умолчанию замена, Insert переключает на вставку.
 
         Для значений фиксированной длины замена удобнее: набрал цифру — она
@@ -556,7 +559,7 @@ class ValueDialog(tk.Toplevel):
             char = (event.char or '').lower()
             if char not in '0123456789abcdef':
                 return None                    # остальное — как обычно
-            new, place = self._overwrite_at(var.get(), entry.index('insert'), char)
+            new, place = self._overwrite_at(var.get(), entry.index('insert'), char, limit)
             var.set(new)
             entry.icursor(min(place, len(new)))
             return 'break'
@@ -690,7 +693,8 @@ class ValueDialog(tk.Toplevel):
                                         values=['1', '2', '3']))
             widgets[-1].grid(row=base, column=1, sticky='w', padx=2)
             id_entry = self._hex_overwrite(
-                self._attach_hex(ttk.Entry(box, textvariable=can_id, width=8), 7), can_id)
+                self._attach_hex(ttk.Entry(box, textvariable=can_id, width=8), 7),
+                can_id, limit=7)
             self._mark_changed(id_entry, can_id, f'{frame["can_id"]:X}')
             widgets.append(id_entry)
             widgets[-1].grid(row=base, column=2, sticky='w')
@@ -705,7 +709,8 @@ class ValueDialog(tk.Toplevel):
             entry = self._hex_overwrite(
                 ttk.Entry(box, textvariable=payload, width=26, font=('Consolas', 9),
                           validate='key',
-                          validatecommand=(self.register(self._valid_hex), '%P')), payload)
+                          validatecommand=(self.register(self._valid_hex), '%P')),
+                payload, limit=16)
             self._mark_changed(entry, payload, self._format_hex(frame['data'].hex()))
             entry.bind('<FocusOut>', lambda e, v=payload: self._normalize_hex(v))
             entry.bind('<Return>', lambda e, v=payload: self._normalize_hex(v))
