@@ -183,6 +183,8 @@ v0 = v1 = 0
 ```
 
 Подробнее — в [docs/FORMAT.md](docs/FORMAT.md), полная таблица id — в [docs/NAMES.md](docs/NAMES.md).
+Сверка карты датчиков с открытым проектом vega-ha-integration — в
+[docs/CROSSREF.md](docs/CROSSREF.md).
 
 ## Откуда взялись названия настроек
 
