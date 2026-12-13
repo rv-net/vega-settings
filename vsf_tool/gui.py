@@ -96,6 +96,8 @@ class ValueDialog(tk.Toplevel):
             self.special = 'can_script'
         elif record.id == 4001 and record.size == 50:
             self.special = 'scenario'
+        elif record.id == 5504 and record.size == 17:
+            self.special = 'bypass'
 
         self._undo_stack = []
         self._undo_prev = {}
@@ -138,6 +140,8 @@ class ValueDialog(tk.Toplevel):
             self._build_5502(body, 3)
         elif self.special == 'scenario':
             self._build_4001(body, 3)
+        elif self.special == 'bypass':
+            self._build_5504(body, 3)
         else:
             self._build_generic(body, 3)
 
@@ -281,6 +285,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_5502()
         if self.special == 'scenario':
             return self._encode_4001()
+        if self.special == 'bypass':
+            return self._encode_5504()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -351,6 +357,74 @@ class ValueDialog(tk.Toplevel):
                 self._error = f'{name}: {value} не влезает в байт (0…255)'
                 return None
         return bytes([on, period, f2, f3])
+
+    def _build_5504(self, body, row):
+        """Настройки обходчика иммобилайзера: тип, VIN без WMI и хвост.
+
+        В файле 14 символов VIN записаны двумя половинами по 7 знаков в
+        обратном порядке. В форме показываем их в естественном виде, а при
+        записи снова переставляем — так пользователь видит привычный VIN.
+        """
+        d = self.record.data
+        kind = d[0] if d else 0
+        stored = d[1:15].decode('cp1251', 'replace') if len(d) >= 15 else ''
+        tail = d[15:17].hex() if len(d) >= 17 else ''
+        natural = stored[7:14] + stored[0:7] if len(stored) >= 14 else stored
+
+        box = ttk.Frame(body)
+        box.grid(row=row, column=0, columnspan=3, sticky='we', pady=(10, 0))
+
+        ttk.Label(box, text='Тип записи:').grid(row=0, column=0, sticky='w')
+        self.bp_kind = tk.StringVar(value=str(kind))
+        ttk.Entry(box, textvariable=self.bp_kind, width=6).grid(
+            row=0, column=1, sticky='w', padx=(6, 0))
+        ttk.Label(box, text='у наблюдавшихся = 3', foreground='#999').grid(
+            row=0, column=2, sticky='w', padx=6)
+
+        ttk.Label(box, text='VIN без первых трёх знаков:').grid(
+            row=1, column=0, sticky='w', pady=(8, 0))
+        self.bp_vin = tk.StringVar(value=natural)
+        ttk.Entry(box, textvariable=self.bp_vin, width=18,
+                  font=('Consolas', 10)).grid(
+            row=1, column=1, columnspan=2, sticky='w', padx=(6, 0), pady=(8, 0))
+        ttk.Label(box, text='14 символов: то, что идёт после кода производителя',
+                  foreground='#999').grid(row=2, column=1, columnspan=2, sticky='w')
+
+        ttk.Label(box, text='Хвост (hex):').grid(row=3, column=0, sticky='w',
+                                                pady=(8, 0))
+        self.bp_tail = tk.StringVar(value=tail)
+        ttk.Entry(box, textvariable=self.bp_tail, width=8,
+                  font=('Consolas', 9)).grid(
+            row=3, column=1, sticky='w', padx=(6, 0), pady=(8, 0))
+        ttk.Label(box, text='два байта, назначение неизвестно', foreground='#999').grid(
+            row=3, column=2, sticky='w', padx=6)
+
+        self._error = ''
+        for var in (self.bp_kind, self.bp_vin, self.bp_tail):
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_5504(self):
+        self._error = ''
+        try:
+            kind = int(self.bp_kind.get().strip() or '0', 0)
+        except ValueError:
+            self._error = 'тип должен быть числом'
+            return None
+        if not 0 <= kind <= 255:
+            self._error = 'тип: 0…255'
+            return None
+        vin = ''.join(ch for ch in self.bp_vin.get().upper() if ch.isalnum())
+        if len(vin) != 14:
+            self._error = f'VIN без первых трёх знаков: {len(vin)} символов вместо 14'
+            return None
+        # в файле половины идут в обратном порядке
+        swapped = vin[7:14] + vin[0:7]
+        tail = ''.join(ch for ch in self.bp_tail.get() if ch in '0123456789abcdefABCDEF')
+        if len(tail) != 4:
+            self._error = f'хвост: {len(tail)} hex-символов вместо 4'
+            return None
+        return bytes([kind]) + swapped.encode('cp1251') + bytes.fromhex(tail)
 
     def _build_4001(self, body, row):
         """Сценарий: два условия, режим, действия и CAN-скрипт.
@@ -1054,6 +1128,8 @@ class ValueDialog(tk.Toplevel):
             return self._encode_5502()
         if self.special == 'scenario':
             return self._encode_4001()
+        if self.special == 'bypass':
+            return self._encode_5504()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
