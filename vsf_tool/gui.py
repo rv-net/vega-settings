@@ -134,7 +134,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Период связи, мин:').grid(
             row=row + 3, column=0, sticky='w', pady=(8, 0))
         self.period = tk.StringVar(value=str(period))
-        ttk.Entry(body, textvariable=self.period, width=8).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.period, width=8), 65535).grid(
             row=row + 3, column=1, sticky='w', padx=8, pady=(8, 0))
         ttk.Label(body, text='0 — не выходить на связь по таймеру', foreground='#999').grid(
             row=row + 3, column=2, sticky='w', pady=(8, 0))
@@ -256,7 +256,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Период:').grid(row=row + 3, column=0, sticky='w',
                                             pady=(6, 0))
         self.period_3004 = tk.StringVar(value=str(d[1] if len(d) > 1 else 0))
-        ttk.Entry(body, textvariable=self.period_3004, width=10).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.period_3004, width=10), 255).grid(
             row=row + 3, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='0, 200, 231', foreground='#999').grid(
             row=row + 3, column=2, sticky='w')
@@ -264,7 +264,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Поле 2:').grid(row=row + 4, column=0, sticky='w',
                                             pady=(6, 0))
         self.f2 = tk.StringVar(value=str(d[2] if len(d) > 2 else 0))
-        ttk.Entry(body, textvariable=self.f2, width=10).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.f2, width=10), 255).grid(
             row=row + 4, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='0 или 3', foreground='#999').grid(
             row=row + 4, column=2, sticky='w')
@@ -314,12 +314,12 @@ class ValueDialog(tk.Toplevel):
                 value='' if not cond else SCENARIO_COMPARISONS[cond['comparison']])
             value = tk.StringVar(value='' if not cond else f'{cond["value"]:g}')
             ttk.Label(body, text=f'{i + 1}.').grid(row=row + 1 + i, column=0, sticky='e')
-            ttk.Entry(body, textvariable=sensor, width=8).grid(
+            self._attach_uint(ttk.Entry(body, textvariable=sensor, width=8), 65535).grid(
                 row=row + 1 + i, column=1, sticky='w', padx=(4, 4))
             ttk.Combobox(body, textvariable=cmp_code, state='readonly', width=16,
                          values=list(SCENARIO_COMPARISONS.values())).grid(
                 row=row + 1 + i, column=2, sticky='w')
-            ttk.Entry(body, textvariable=value, width=10).grid(
+            self._attach_float(ttk.Entry(body, textvariable=value, width=10)).grid(
                 row=row + 1 + i, column=3, sticky='w', padx=4)
             self.sc_cond.append((sensor, cmp_code, value))
         ttk.Label(body, text='номер датчика, сравнение, порог; пусто — условие не используется',
@@ -339,11 +339,11 @@ class ValueDialog(tk.Toplevel):
         self.sc_off = tk.StringVar(value=str(sc['off']))
         self.sc_off_s = tk.StringVar(value=str(sc['off_s']))
         ttk.Label(body, text='Включить:').grid(row=row + 7, column=0, sticky='w')
-        ttk.Entry(body, textvariable=self.sc_on, width=6).grid(row=row + 7, column=1, sticky='w')
-        ttk.Entry(body, textvariable=self.sc_on_s, width=6).grid(row=row + 7, column=2, sticky='w')
+        self._attach_uint(ttk.Entry(body, textvariable=self.sc_on, width=6), 15).grid(row=row + 7, column=1, sticky='w')
+        self._attach_uint(ttk.Entry(body, textvariable=self.sc_on_s, width=6), 255).grid(row=row + 7, column=2, sticky='w')
         ttk.Label(body, text='Выключить:').grid(row=row + 8, column=0, sticky='w')
-        ttk.Entry(body, textvariable=self.sc_off, width=6).grid(row=row + 8, column=1, sticky='w')
-        ttk.Entry(body, textvariable=self.sc_off_s, width=6).grid(row=row + 8, column=2, sticky='w')
+        self._attach_uint(ttk.Entry(body, textvariable=self.sc_off, width=6), 15).grid(row=row + 8, column=1, sticky='w')
+        self._attach_uint(ttk.Entry(body, textvariable=self.sc_off_s, width=6), 255).grid(row=row + 8, column=2, sticky='w')
         ttk.Label(body, text='0 — не трогать; секунды 0 — без таймера',
                   foreground='#999').grid(row=row + 9, column=1, columnspan=3, sticky='w')
 
@@ -412,6 +412,40 @@ class ValueDialog(tk.Toplevel):
         out[49] = (out[49] & 3) | (selector << 2)
         return bytes(out)
 
+    def _attach_uint(self, entry, limit: int):
+        """Разрешать в поле только целое 0…limit."""
+        return self._attach(entry, lambda text, lim=limit: text == '' or
+                            (text.isdigit() and int(text) <= lim))
+
+    def _attach_int(self, entry, limit: int):
+        """Разрешать целое со знаком в пределах ±limit."""
+        def check(text, lim=limit):
+            body = text[1:] if text.startswith('-') else text
+            return body == '' or (body.isdigit() and abs(int(text or 0)) <= lim)
+        return self._attach(entry, check)
+
+    def _attach_hex(self, entry, digits: int):
+        """Разрешать только hex-символы, не больше digits."""
+        return self._attach(entry, lambda text, d=digits:
+                            len(text) <= d and all(c in '0123456789abcdefABCDEF' for c in text))
+
+    def _attach_float(self, entry):
+        """Разрешать дробное: цифры, минус и один разделитель."""
+        def check(text):
+            if text in ('', '-', '.', ','):
+                return True
+            if text.count(',') + text.count('.') > 1:
+                return False
+            body = text[1:] if text.startswith('-') else text
+            return all(ch.isdigit() or ch in '.,' for ch in body)
+        return self._attach(entry, check)
+
+    def _attach(self, entry, check):
+        """Поставить проверку на поле ввода и вернуть его для .grid()."""
+        entry.configure(validate='key',
+                        validatecommand=(self.register(check), '%P'))
+        return entry
+
     @staticmethod
     def _format_hex(text: str) -> str:
         """Привести ввод к виду «fc ff 0f ff»: только hex, парами через пробел."""
@@ -464,7 +498,7 @@ class ValueDialog(tk.Toplevel):
                         variable=self.cs_chain).pack(side='left', padx=8)
         ttk.Label(head, text='Повторов:').pack(side='left')
         self.cs_repeat = tk.StringVar(value=str(script['repeat']))
-        ttk.Entry(head, textvariable=self.cs_repeat, width=3).pack(side='left', padx=(2, 0))
+        self._attach_uint(ttk.Entry(head, textvariable=self.cs_repeat, width=3), 255).pack(side='left', padx=(2, 0))
 
         titles = ('№', 'CAN', 'ID (hex)', 'DLC', 'Задержка, мс', 'Кол-во')
         for c, title in enumerate(titles):
@@ -490,13 +524,13 @@ class ValueDialog(tk.Toplevel):
             widgets.append(ttk.Combobox(box, textvariable=bus, state='readonly', width=4,
                                         values=['1', '2', '3']))
             widgets[-1].grid(row=base, column=1, sticky='w', padx=2)
-            widgets.append(ttk.Entry(box, textvariable=can_id, width=8))
+            widgets.append(self._attach_hex(ttk.Entry(box, textvariable=can_id, width=8), 7))
             widgets[-1].grid(row=base, column=2, sticky='w')
-            widgets.append(ttk.Entry(box, textvariable=dlc, width=4))
+            widgets.append(self._attach_uint(ttk.Entry(box, textvariable=dlc, width=4), 8))
             widgets[-1].grid(row=base, column=3, sticky='w')
-            widgets.append(ttk.Entry(box, textvariable=delay, width=7))
+            widgets.append(self._attach_uint(ttk.Entry(box, textvariable=delay, width=7), 10230))
             widgets[-1].grid(row=base, column=4, sticky='w')
-            widgets.append(ttk.Entry(box, textvariable=count, width=4))
+            widgets.append(self._attach_uint(ttk.Entry(box, textvariable=count, width=4), 255))
             widgets[-1].grid(row=base, column=5, sticky='w')
             widgets.append(ttk.Label(box, text='данные:', foreground='#555'))
             widgets[-1].grid(row=base + 1, column=0, sticky='e')
@@ -646,7 +680,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Тип данных:').grid(row=row + 2, column=0, sticky='w',
                                                 pady=(6, 0))
         self.data_type = tk.StringVar(value=str(d[8]))
-        ttk.Entry(body, textvariable=self.data_type, width=10).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.data_type, width=10), 255).grid(
             row=row + 2, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='1…8', foreground='#999').grid(
             row=row + 2, column=2, sticky='w')
@@ -654,7 +688,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='id параметра:').grid(row=row + 3, column=0, sticky='w',
                                                   pady=(6, 0))
         self.pid = tk.StringVar(value=str(pid))
-        ttk.Entry(body, textvariable=self.pid, width=10).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.pid, width=10), 65535).grid(
             row=row + 3, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='2800, 2805, 2913 …', foreground='#999').grid(
             row=row + 3, column=2, sticky='w')
@@ -670,7 +704,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='int32 @65:').grid(row=row + 6, column=0, sticky='w',
                                                pady=(6, 0))
         self.can_i32 = tk.StringVar(value=str(flags))
-        ttk.Entry(body, textvariable=self.can_i32, width=10).grid(
+        self._attach_int(ttk.Entry(body, textvariable=self.can_i32, width=10), 2147483647).grid(
             row=row + 6, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='-1, 3, 7', foreground='#999').grid(
             row=row + 6, column=2, sticky='w')
@@ -678,7 +712,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Коэффициент:').grid(row=row + 7, column=0, sticky='w',
                                                  pady=(6, 0))
         self.coef = tk.StringVar(value=f'{coef:g}')
-        ttk.Entry(body, textvariable=self.coef, width=10).grid(
+        self._attach_float(ttk.Entry(body, textvariable=self.coef, width=10)).grid(
             row=row + 7, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='0.1, 1.0', foreground='#999').grid(
             row=row + 7, column=2, sticky='w')
@@ -731,7 +765,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Широта, град:').grid(row=row, column=0, sticky='w',
                                                   pady=(12, 0))
         self.lat = tk.StringVar(value=f'{lat:.6f}')
-        ttk.Entry(body, textvariable=self.lat, width=16).grid(
+        self._attach_float(ttk.Entry(body, textvariable=self.lat, width=16)).grid(
             row=row, column=1, sticky='w', padx=8, pady=(12, 0))
         ttk.Label(body, text='-90 … 90', foreground='#999').grid(
             row=row, column=2, sticky='w')
@@ -739,7 +773,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Долгота, град:').grid(row=row + 1, column=0,
                                                    sticky='w', pady=(6, 0))
         self.lon = tk.StringVar(value=f'{lon:.6f}')
-        ttk.Entry(body, textvariable=self.lon, width=16).grid(
+        self._attach_float(ttk.Entry(body, textvariable=self.lon, width=16)).grid(
             row=row + 1, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='-180 … 180', foreground='#999').grid(
             row=row + 1, column=2, sticky='w')
@@ -747,7 +781,7 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text='Радиус, м:').grid(row=row + 2, column=0, sticky='w',
                                                pady=(6, 0))
         self.radius = tk.StringVar(value=str(radius))
-        ttk.Entry(body, textvariable=self.radius, width=16).grid(
+        self._attach_uint(ttk.Entry(body, textvariable=self.radius, width=16), 4294967295).grid(
             row=row + 2, column=1, sticky='w', padx=8, pady=(6, 0))
         ttk.Label(body, text='нули — зона не задана', foreground='#999').grid(
             row=row + 2, column=2, sticky='w')
