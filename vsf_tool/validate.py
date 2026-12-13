@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 
 from .codec import Record
+from .sizes import SIZES_BY_ID, SIZES_BY_KEY, FILES as SIZE_SOURCES
 
 # id -> (допустимые размеры, человеческое имя для сообщения)
 SIZES: dict[int, tuple[tuple[int, ...], str]] = {
@@ -109,13 +110,23 @@ def check_records(records: list[Record]) -> list[str]:
 
     gnss: dict[int, int] = {}
     for rec in records:
-        # размер
+        # размер: сначала по правилам, вытащенным из кода
         rule = SIZES.get(rec.id)
+        known = False
         if rule:
             allowed, what = rule
+            known = True
             if rec.size not in allowed:
                 out.append(f'id {rec.id} ({what}), subid {rec.subid}: '
                            f'размер {rec.size}, ожидается {" или ".join(map(str, allowed))}')
+        # затем по наблюдениям: проверяем только те настройки, у которых размер
+        # во всех файлах одинаковый; переменную длину (имена, списки) не трогаем
+        if not known:
+            seen = SIZES_BY_ID.get(rec.id)
+            if seen and len(seen) == 1 and rec.size not in seen:
+                out.append(f'id {rec.id}, subid {rec.subid}: размер {rec.size}, '
+                           f'а в наблюдавшихся файлах всегда '
+                           f'{next(iter(seen))}')
 
         # содержимое
         if rec.id == 3001:
