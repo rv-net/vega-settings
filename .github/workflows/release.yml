@@ -41,12 +41,22 @@ jobs:
           Compress-Archive -Path 'dist\VegaSettings\*' -DestinationPath "dist\VegaSettings-$v.zip"
           Compress-Archive -Path 'dist\vsf\*'          -DestinationPath "dist\vsf-$v.zip"
 
+      - name: Контрольные суммы SHA-256
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $lines = Get-FileHash "dist\VegaSettings-$v.zip", "dist\vsf-$v.zip" -Algorithm SHA256 |
+            ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) }
+          $lines | Set-Content -Encoding ascii 'dist\SHA256SUMS.txt'
+          Get-Content 'dist\SHA256SUMS.txt'
+
       - uses: actions/upload-artifact@v4
         with:
           name: vega-settings
           path: |
             dist/VegaSettings-*.zip
             dist/vsf-*.zip
+            dist/SHA256SUMS.txt
 
       - name: Приложить к релизу
         if: startsWith(github.ref, 'refs/tags/')
@@ -60,5 +70,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --title "Vega Settings $tag" --notes "См. CHANGELOG.md"
           }
-          gh release upload $tag "dist\VegaSettings-$v.zip" "dist\vsf-$v.zip" --clobber
+          gh release upload $tag "dist\VegaSettings-$v.zip" "dist\vsf-$v.zip" "dist\SHA256SUMS.txt" --clobber
 
