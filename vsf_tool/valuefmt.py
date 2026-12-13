@@ -43,7 +43,8 @@ def encode(kind: str, text: str) -> bytes:
 def to_text(kind: str, data: bytes) -> str:
     """Байты -> строка для показа в редакторе."""
     if kind == 'string':
-        return data.rstrip(b'\x00').decode('cp1251', 'replace')
+        # только первая строка: у структур дальше идут другие поля
+        return data.split(b'\x00', 1)[0].decode('cp1251', 'replace')
     if kind == 'hex':
         return data.hex(' ')
     if kind == 'u8':
@@ -55,3 +56,4 @@ def to_text(kind: str, data: bytes) -> str:
             return f'{struct.unpack("<f", data)[0]:g}'
         return ''
     return data.hex(' ')
+

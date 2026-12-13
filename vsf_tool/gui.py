@@ -27,8 +27,9 @@ APP_TITLE = f'{APP_NAME} {__version__} — просмотр и правка *.vs
 class ValueDialog(tk.Toplevel):
     """Диалог правки значения одной записи.
 
-    Показывает, что именно вводить, проверяет значение прямо при наборе и
-    предлагает выбор из списка там, где вариантов мало.
+    Для 3001 показывает отдельную форму (адрес, резервный адрес, тип сервера):
+    это структура фиксированной длины, и редактировать её hex-строкой неудобно.
+    Для остальных настроек — общий ввод с подсказкой и проверкой на лету.
     """
 
     def __init__(self, master, record: Record, vsf: VsfFile | None = None):
@@ -40,6 +41,7 @@ class ValueDialog(tk.Toplevel):
         self.vsf = vsf
         self.hint = hint_for(record.id, record.subid)
         self._notes: list[str] = []
+        self.special = record.id == 3001 and record.size == 35
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -51,7 +53,7 @@ class ValueDialog(tk.Toplevel):
             row=0, column=0, columnspan=3, sticky='w', pady=(0, 6))
 
         if self.hint.text:
-            ttk.Label(body, text=self.hint.text, foreground='#555', wraplength=460,
+            ttk.Label(body, text=self.hint.text, foreground='#555', wraplength=470,
                       justify='left').grid(row=1, column=0, columnspan=3,
                                            sticky='w', pady=(0, 2))
 
@@ -59,60 +61,110 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9)).grid(
             row=2, column=1, columnspan=2, sticky='w', padx=8)
 
-        ttk.Label(body, text='Тип значения:').grid(row=3, column=0, sticky='w', pady=(10, 0))
-        self.kind = tk.StringVar(
-            value=suggest_kind(record.id, record.size,
-                               is_text=valuefmt.to_text('string', record.data) is not None))
+        if self.special:
+            self._build_3001(body, 3)
+        else:
+            self._build_generic(body, 3)
+
+        self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
+                                justify='left')
+        self.status.grid(row=12, column=0, columnspan=3, sticky='w', pady=(10, 0))
+        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
+        self.preview.grid(row=13, column=0, columnspan=3, sticky='w', pady=(4, 0))
+
+        btns = ttk.Frame(body)
+        btns.grid(row=14, column=0, columnspan=3, sticky='e', pady=(14, 0))
+        ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
+        ttk.Button(btns, text='Сохранить', command=self._ok).pack(side='right')
+
+        self.transient(master)
+        self.grab_set()
+        self._refresh()
+
+    # ---------------------------------------------------------------- формы
+    def _build_3001(self, body, row):
+        """Форма адреса сервера: два адреса и тип."""
+        data = self.record.data
+        text = data[:34]
+        parts = text.split(b'\x00')
+        addr1 = parts[0].decode('cp1251', 'replace') if parts else ''
+        addr2 = parts[1].decode('cp1251', 'replace') if len(parts) > 1 else ''
+
+        ttk.Label(body, text='Адрес 1:').grid(row=row, column=0, sticky='w', pady=(12, 0))
+        self.addr1 = tk.StringVar(value=addr1)
+        ttk.Entry(body, textvariable=self.addr1, width=44).grid(
+            row=row, column=1, columnspan=2, sticky='we', padx=8, pady=(12, 0))
+
+        ttk.Label(body, text='Адрес 2:', foreground='#555').grid(
+            row=row + 1, column=0, sticky='w', pady=(6, 0))
+        self.addr2 = tk.StringVar(value=addr2)
+        ttk.Entry(body, textvariable=self.addr2, width=44).grid(
+            row=row + 1, column=1, columnspan=2, sticky='we', padx=8, pady=(6, 0))
+        ttk.Label(body, text='резервный, можно оставить пустым', foreground='#999').grid(
+            row=row + 2, column=1, sticky='w', padx=8)
+
+        ttk.Label(body, text='Тип сервера:').grid(
+            row=row + 3, column=0, sticky='w', pady=(8, 0))
+        self.srv_type = tk.StringVar(value=str(data[34]) if len(data) > 34 else '3')
+        ttk.Combobox(body, textvariable=self.srv_type, width=6,
+                     values=['3', '5']).grid(row=row + 3, column=1, sticky='w',
+                                             padx=8, pady=(8, 0))
+        ttk.Label(body, text='в дампах встречаются 3 и 5', foreground='#999').grid(
+            row=row + 3, column=2, sticky='w', pady=(8, 0))
+
+        for var in (self.addr1, self.addr2, self.srv_type):
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _build_generic(self, body, row):
+        ttk.Label(body, text='Тип значения:').grid(row=row, column=0, sticky='w',
+                                                  pady=(12, 0))
+        is_text = self.record.as_str() is not None
+        kind = suggest_kind(self.record.id, self.record.size, is_text=is_text)
+        # у структуры фиксированного размера текст не переживёт обратное
+        # кодирование — предлагаем hex, он точен всегда
+        if expected_size(self.record.id) is not None and not is_text \
+                and not self.hint.choices:
+            kind = 'hex'
+        self.kind = tk.StringVar(value=kind)
         kinds = ttk.Combobox(body, textvariable=self.kind, state='readonly',
                              values=['string', 'int', 'u8', 'hex', 'float'], width=12)
-        kinds.grid(row=3, column=1, sticky='w', pady=(10, 0), padx=8)
+        kinds.grid(row=row, column=1, sticky='w', pady=(12, 0), padx=8)
         kinds.bind('<<ComboboxSelected>>', lambda e: self._prefill())
 
-        ttk.Label(body, text='Значение:').grid(row=4, column=0, sticky='w', pady=(8, 0))
+        ttk.Label(body, text='Значение:').grid(row=row + 1, column=0, sticky='w',
+                                              pady=(8, 0))
         self.value = tk.StringVar()
         self.entry = ttk.Entry(body, textvariable=self.value, width=48)
-        self.entry.grid(row=4, column=1, columnspan=2, sticky='we', pady=(8, 0), padx=8)
+        self.entry.grid(row=row + 1, column=1, columnspan=2, sticky='we',
+                        pady=(8, 0), padx=8)
 
-        # выбор из списка, когда вариантов мало (флаги, системы GNSS)
         self.choice = None
         if self.hint.choices:
             self.choice = ttk.Combobox(
                 body, state='readonly', width=46,
                 values=[label for _v, label in self.hint.choices])
-            self.choice.grid(row=5, column=1, columnspan=2, sticky='we', pady=(4, 0), padx=8)
+            self.choice.grid(row=row + 2, column=1, columnspan=2, sticky='we',
+                             pady=(4, 0), padx=8)
             self.choice.bind('<<ComboboxSelected>>', self._on_choice)
             ttk.Label(body, text='(или введите вручную выше)', foreground='#999').grid(
-                row=6, column=1, sticky='w', padx=8)
+                row=row + 3, column=1, sticky='w', padx=8)
 
-        # автодополнение до ожидаемого размера: у 3001 поле 35 байт, а адрес короче
-        want = expected_size(record.id)
+        want = expected_size(self.record.id)
         self.pad_var = tk.BooleanVar(value=want is not None)
-        self.pad_chk = None
         if want is not None:
-            self.pad_chk = ttk.Checkbutton(
-                body, text=f'дополнить нулями до {want} байт',
-                variable=self.pad_var, command=self._refresh)
-            self.pad_chk.grid(row=7, column=1, columnspan=2, sticky='w', padx=8)
-
-        self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
-                                justify='left')
-        self.status.grid(row=8, column=0, columnspan=3, sticky='w', pady=(10, 0))
-        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
-        self.preview.grid(row=9, column=0, columnspan=3, sticky='w', pady=(4, 0))
-
-        btns = ttk.Frame(body)
-        btns.grid(row=10, column=0, columnspan=3, sticky='e', pady=(14, 0))
-        ttk.Button(btns, text='Отмена', command=self.destroy).pack(side='right', padx=4)
-        ttk.Button(btns, text='Сохранить', command=self._ok).pack(side='right')
+            ttk.Checkbutton(body, text=f'дополнить нулями до {want} байт',
+                            variable=self.pad_var,
+                            command=self._refresh).grid(
+                row=row + 4, column=1, columnspan=2, sticky='w', padx=8)
 
         self.value.trace_add('write', lambda *_: self._refresh())
-
         self._prefill()
-        self.entry.focus_set()
-        self.entry.select_range(0, 'end')
-        self.transient(master)
-        self.grab_set()
+        if self.entry:
+            self.entry.focus_set()
+            self.entry.select_range(0, 'end')
 
+    # ------------------------------------------------------------- значение
     def _on_choice(self, _event=None):
         if not self.choice:
             return
@@ -125,13 +177,33 @@ class ValueDialog(tk.Toplevel):
 
     def _raw(self):
         """Данные ровно как введены, без автодополнения."""
+        if self.special:
+            return self._encode_3001()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
             return None
 
+    def _encode_3001(self):
+        a1 = self.addr1.get().strip()
+        a2 = self.addr2.get().strip()
+        try:
+            typ = int(self.srv_type.get().strip() or '0', 0)
+        except ValueError:
+            return None
+        if not 0 <= typ <= 0xFF:
+            return None
+        body = a1.encode('cp1251', 'replace') + b'\x00'
+        if a2:
+            body += a2.encode('cp1251', 'replace') + b'\x00'
+        if len(body) > 34:
+            return None
+        return body.ljust(34, b'\x00') + bytes([typ])
+
     def _encode(self):
         """Данные с учётом автодополнения до ожидаемого размера."""
+        if self.special:
+            return self._encode_3001()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -139,7 +211,6 @@ class ValueDialog(tk.Toplevel):
         want = expected_size(self.record.id)
         if data and want and len(data) < want and self.pad_var.get():
             data = data.ljust(want, b'\x00')
-            # у 3001 последний байт — тип сервера: сохраняем прежний
             if self.record.id == 3001 and len(self.record.data) >= 35:
                 data = data[:34] + self.record.data[34:35]
         return data
@@ -148,7 +219,8 @@ class ValueDialog(tk.Toplevel):
         """Проверка при каждом нажатии клавиши."""
         data = self._encode()
         if data is None:
-            self.status.config(text='Значение не разбирается в выбранном типе',
+            where = 'адрес' if self.special else 'значение'
+            self.status.config(text=f'{where} не разбирается: проверьте формат',
                                foreground='#b00')
             self.preview.config(text='')
             self._notes = []
@@ -173,13 +245,12 @@ class ValueDialog(tk.Toplevel):
         else:
             self.status.config(text='✓ значение корректно', foreground='#1a7f37')
 
-        tail = f'   ·   ожидается {want} байт' if want is not None else ''
-        if size_note:
-            tail = ''
+        tail = ''
+        if want is not None and len(data) == want:
+            tail = f'   ·   ожидается {want} байт'
         self.preview.config(text=f'будет записано: {data.hex(" ")}   ({len(data)} байт){tail}')
 
-        # подсветка выбора, если он есть
-        if self.choice and self.hint.choices:
+        if not self.special and self.choice and self.hint.choices:
             for i, (val, _label) in enumerate(self.hint.choices):
                 if val == self.value.get().strip():
                     self.choice.current(i)
