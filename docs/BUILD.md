@@ -102,6 +102,7 @@ git push origin main --tags
 | `make_screenshot.ps1` | снимок окна для `docs\screenshot.png`; файл задаётся `-Source` |
 | `gen_names.py` | `tools\id_names.txt` → `vsf_tool\names.py` |
 | `gen_table.py` | `vsf_tool\names.py` → `docs\NAMES.md` |
+| `gen_sizes.py` | собирает наблюдаемые размеры и наборы значений → `vsf_tool\sizes.py` |
 | `selftest.py` | проверки на реальных дампах (нужен `*.vsf`) |
 | `gui_smoke.py` | автопрогон GUI без человека |
 
