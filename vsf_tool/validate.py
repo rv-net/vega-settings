@@ -38,6 +38,9 @@ from .sizes import SIZES_BY_ID, SIZES_BY_KEY, FILES as SIZE_SOURCES
 SIZES: dict[int, tuple[tuple[int, ...], str]] = {
     3001: ((35,), 'адрес сервера'),
     3005: ((4,), 'идентификатор терминала'),
+    3251: ((5,), 'PIN-код доступа'),
+    3253: ((14,), 'авторизованный телефон'),
+    3301: ((12,), 'геозона'),
     3006: ((1,), 'признак использования PIN'),
     3007: ((5,), 'PIN-код сервера'),
     3004: ((4,), 'настройки передачи датчиков'),
@@ -164,4 +167,5 @@ def summarize(problems: list[str], limit: int = 5) -> str:
     if len(problems) > limit:
         head += f' … ещё {len(problems) - limit}'
     return head
+
 

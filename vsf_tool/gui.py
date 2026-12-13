@@ -41,7 +41,12 @@ class ValueDialog(tk.Toplevel):
         self.vsf = vsf
         self.hint = hint_for(record.id, record.subid)
         self._notes: list[str] = []
-        self.special = record.id == 3001 and record.size == 35
+        # '3001' — форма адреса сервера, 'geo' — форма геозоны, иначе общий ввод
+        self.special = None
+        if record.id == 3001 and record.size == 35:
+            self.special = '3001'
+        elif record.id == 3301 and record.size == 12:
+            self.special = 'geo'
 
         body = ttk.Frame(self, padding=12)
         body.pack(fill='both', expand=True)
@@ -61,8 +66,10 @@ class ValueDialog(tk.Toplevel):
         ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9)).grid(
             row=2, column=1, columnspan=2, sticky='w', padx=8)
 
-        if self.special:
+        if self.special == '3001':
             self._build_3001(body, 3)
+        elif self.special == 'geo':
+            self._build_3301(body, 3)
         else:
             self._build_generic(body, 3)
 
@@ -189,12 +196,59 @@ class ValueDialog(tk.Toplevel):
 
     def _raw(self):
         """Данные ровно как введены, без автодополнения."""
-        if self.special:
+        if self.special == '3001':
             return self._encode_3001()
+        if self.special == 'geo':
+            return self._encode_3301()
         try:
             return valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
             return None
+
+    def _build_3301(self, body, row):
+        """Форма геозоны: широта, долгота и радиус."""
+        lat, lon, radius = struct.unpack_from('<ffI', self.record.data, 0)
+
+        ttk.Label(body, text='Широта, град:').grid(row=row, column=0, sticky='w',
+                                                  pady=(12, 0))
+        self.lat = tk.StringVar(value=f'{lat:.6f}')
+        ttk.Entry(body, textvariable=self.lat, width=16).grid(
+            row=row, column=1, sticky='w', padx=8, pady=(12, 0))
+        ttk.Label(body, text='-90 … 90', foreground='#999').grid(
+            row=row, column=2, sticky='w')
+
+        ttk.Label(body, text='Долгота, град:').grid(row=row + 1, column=0,
+                                                   sticky='w', pady=(6, 0))
+        self.lon = tk.StringVar(value=f'{lon:.6f}')
+        ttk.Entry(body, textvariable=self.lon, width=16).grid(
+            row=row + 1, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='-180 … 180', foreground='#999').grid(
+            row=row + 1, column=2, sticky='w')
+
+        ttk.Label(body, text='Радиус, м:').grid(row=row + 2, column=0, sticky='w',
+                                               pady=(6, 0))
+        self.radius = tk.StringVar(value=str(radius))
+        ttk.Entry(body, textvariable=self.radius, width=16).grid(
+            row=row + 2, column=1, sticky='w', padx=8, pady=(6, 0))
+        ttk.Label(body, text='нули — зона не задана', foreground='#999').grid(
+            row=row + 2, column=2, sticky='w')
+
+        for var in (self.lat, self.lon, self.radius):
+            var.trace_add('write', lambda *_: self._refresh())
+        self.entry = None
+
+    def _encode_3301(self):
+        try:
+            lat = float(self.lat.get().replace(',', '.'))
+            lon = float(self.lon.get().replace(',', '.'))
+            radius = int(self.radius.get().strip() or '0', 0)
+        except ValueError:
+            return None
+        if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+            return None
+        if not 0 <= radius <= 0xFFFFFFFF:
+            return None
+        return struct.pack('<ffI', lat, lon, radius)
 
     def _encode_3001(self):
         a1 = self.addr1.get().strip()
@@ -215,8 +269,10 @@ class ValueDialog(tk.Toplevel):
 
     def _encode(self):
         """Данные с учётом автодополнения до ожидаемого размера."""
-        if self.special:
+        if self.special == '3001':
             return self._encode_3001()
+        if self.special == 'geo':
+            return self._encode_3301()
         try:
             data = valuefmt.encode(self.kind.get(), self.value.get())
         except ValueError:
@@ -232,7 +288,7 @@ class ValueDialog(tk.Toplevel):
         """Проверка при каждом нажатии клавиши."""
         data = self._encode()
         if data is None:
-            where = 'адрес' if self.special else 'значение'
+            where = {'3001': 'адрес', 'geo': 'координаты'}.get(self.special, 'значение')
             self.status.config(text=f'{where} не разбирается: проверьте формат',
                                foreground='#b00')
             self.preview.config(text='')
