@@ -1089,6 +1089,7 @@ class App(ttk.Frame):
         self.tree_blocks.pack(side='left', fill='both', expand=True)
         sb.pack(side='right', fill='y')
         self.tree_blocks.bind('<<TreeviewSelect>>', lambda e: self.on_block_select())
+        self.tree_blocks.bind('<<TreeviewOpen>>', lambda e: self.fill_children())
         pane.add(left, weight=1)
 
         # --- записи блока
@@ -1196,8 +1197,11 @@ class App(ttk.Frame):
             rows.sort(key=lambda r: (r[2].lower(), r[0]), reverse=rev)
 
         for rid, count, name in rows:
-            self.tree_blocks.insert('', 'end', iid=str(rid), text=str(rid),
-                                    values=(count, name))
+            node = self.tree_blocks.insert('', 'end', iid=str(rid), text=str(rid),
+                                           values=(count, name))
+            if count:
+                self.tree_blocks.insert(node, 'end', iid=f'{rid}:lazy',
+                                        text='…', values=('', 'записи'))
         self._mark_heading(self.tree_blocks, {'id': '#0', 'n': 'n', 'name': 'name'},
                            col, rev)
 
@@ -1223,11 +1227,34 @@ class App(ttk.Frame):
         self.on_block_select()
 
     # ------------------------------------------------------------- выбор
+    def fill_children(self):
+        """Показать записи блока под узлом — как список настроек в конфигураторе."""
+        node = self.tree_blocks.focus()
+        if not node or ':' in node or not self.vsf:
+            return
+        kids = self.tree_blocks.get_children(node)
+        if not (len(kids) == 1 and kids[0].endswith(':lazy')):
+            return
+        self.tree_blocks.delete(kids[0])
+        rid = int(node)
+        for rec in sorted(self.vsf.find(rid), key=lambda r: r.subid):
+            label = one_line(rec, 60)
+            self.tree_blocks.insert(node, 'end', iid=f'{rid}:{rec.subid}',
+                                    text=str(rec.subid), values=('', label))
+
     def on_block_select(self):
         sel = self.tree_blocks.selection()
         if not sel or not self.vsf:
             return
-        rid = int(sel[0])
+        item = sel[0]
+        wanted = None
+        if ':' in item:
+            rid_text, sub_text = item.split(':', 1)
+            if sub_text != 'lazy':
+                wanted = int(sub_text)
+            rid = int(rid_text)
+        else:
+            rid = int(item)
         self.current_block = rid
         self.tree_recs.delete(*self.tree_recs.get_children())
         rows = [(r.subid, r.size, one_line(r, 70), r) for r in self.vsf.find(rid)]
@@ -1243,10 +1270,13 @@ class App(ttk.Frame):
                                   values=(sub, size, text))
         self._mark_heading(self.tree_recs, {'sub': 'sub', 'size': 'size',
                                             'val': 'val'}, col, rev)
-        # сразу показать первую запись блока
+        # показать выбранную запись из дерева или первую
         kids = self.tree_recs.get_children()
-        if kids:
-            self.tree_recs.selection_set(kids[0])
+        pick = f'{rid}:{wanted}' if wanted is not None and \
+            self.tree_recs.exists(f'{rid}:{wanted}') else (kids[0] if kids else None)
+        if pick:
+            self.tree_recs.selection_set(pick)
+            self.tree_recs.see(pick)
             self.on_record_select()
 
     def on_record_select(self):
