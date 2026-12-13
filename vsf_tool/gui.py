@@ -71,8 +71,9 @@ class ValueDialog(tk.Toplevel):
                       justify='left').grid(row=1, column=0, columnspan=3,
                                            sticky='w', pady=(0, 2))
 
-        ttk.Label(body, text='Сейчас:', foreground='#777').grid(row=2, column=0, sticky='w')
-        ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9)).grid(
+        ttk.Label(body, text='Сейчас:', foreground='#777').grid(row=2, column=0, sticky='nw')
+        ttk.Label(body, text=record.data.hex(' '), font=('Consolas', 9),
+                  wraplength=520, justify='left').grid(
             row=2, column=1, columnspan=2, sticky='w', padx=8)
 
         if self.special == '3001':
@@ -93,7 +94,8 @@ class ValueDialog(tk.Toplevel):
         self.status = ttk.Label(body, text='', foreground='#444', wraplength=520,
                                 justify='left')
         self.status.grid(row=12, column=0, columnspan=3, sticky='w', pady=(10, 0))
-        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
+        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444',
+                                 wraplength=520, justify='left')
         self.preview.grid(row=13, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
@@ -411,47 +413,61 @@ class ValueDialog(tk.Toplevel):
         return bytes(out)
 
     def _build_5502(self, body, row):
-        """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра."""
+        """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра.
+
+        Кадр занимает две строки — числа сверху, данные снизу: так форма
+        остаётся узкой и не расползается по ширине экрана.
+        """
         from .decode import decode_can_script
         script = decode_can_script(self.record.data)
 
-        head = ttk.Frame(body)
-        head.grid(row=row, column=0, columnspan=6, sticky='we', pady=(10, 0))
+        box = ttk.Frame(body)
+        box.grid(row=row, column=0, columnspan=6, sticky='we', pady=(10, 0))
+
+        head = ttk.Frame(box)
+        head.grid(row=0, column=0, columnspan=6, sticky='we')
         ttk.Label(head, text='Имя:').pack(side='left')
         self.cs_name = tk.StringVar(value=script['name'])
-        ttk.Entry(head, textvariable=self.cs_name, width=22).pack(side='left', padx=6)
-        ttk.Label(head, text='Тип:').pack(side='left', padx=(10, 2))
+        ttk.Entry(head, textvariable=self.cs_name, width=20).pack(side='left', padx=6)
+        ttk.Label(head, text='Тип:').pack(side='left', padx=(6, 2))
         self.cs_type = tk.StringVar(value=str(script['frame_type']))
-        ttk.Combobox(head, textvariable=self.cs_type, state='readonly', width=10,
-                     values=['1 — Standard', '2 — Extended']).pack(side='left')
+        ttk.Combobox(head, textvariable=self.cs_type, state='readonly', width=4,
+                     values=['1', '2']).pack(side='left')
+        ttk.Label(head, text='(1 Standard, 2 Extended)', foreground='#999').pack(side='left', padx=4)
         self.cs_chain = tk.BooleanVar(value=script['chain_next'])
         ttk.Checkbutton(head, text='запустить следующий',
-                        variable=self.cs_chain).pack(side='left', padx=10)
-        ttk.Label(head, text='Повторов:').pack(side='left', padx=(10, 2))
+                        variable=self.cs_chain).pack(side='left', padx=8)
+        ttk.Label(head, text='Повторов:').pack(side='left')
         self.cs_repeat = tk.StringVar(value=str(script['repeat']))
-        ttk.Entry(head, textvariable=self.cs_repeat, width=4).pack(side='left')
+        ttk.Entry(head, textvariable=self.cs_repeat, width=3).pack(side='left', padx=(2, 0))
 
-        cols = ('CAN', 'ID (hex)', 'DLC', 'Задержка, мс', 'Кол-во', 'Данные (8 байт)')
-        for c, title in enumerate(cols):
-            ttk.Label(body, text=title, foreground='#555').grid(
-                row=row + 1, column=c, sticky='w', pady=(10, 2))
+        titles = ('№', 'CAN', 'ID (hex)', 'DLC', 'Задержка, мс', 'Кол-во')
+        for c, title in enumerate(titles):
+            ttk.Label(box, text=title, foreground='#555').grid(
+                row=1, column=c, sticky='w', pady=(8, 2))
 
         self.cs_rows = []
         for i, frame in enumerate(script['rows']):
+            base = 2 + i * 2
             bus = tk.StringVar(value=str(frame['bus']))
             can_id = tk.StringVar(value=f'{frame["can_id"]:X}')
             dlc = tk.StringVar(value=str(frame['dlc']))
             delay = tk.StringVar(value=str(frame['delay']))
             count = tk.StringVar(value=str(frame['count']))
             payload = tk.StringVar(value=frame['data'].hex())
-            ttk.Label(body, text=f'{i + 1}.').grid(row=row + 2 + i, column=0, sticky='e')
-            ttk.Combobox(body, textvariable=bus, state='readonly', width=6,
-                         values=['1', '2', '3']).grid(row=row + 2 + i, column=1, sticky='w')
-            ttk.Entry(body, textvariable=can_id, width=9).grid(row=row + 2 + i, column=2, sticky='w')
-            ttk.Entry(body, textvariable=dlc, width=4).grid(row=row + 2 + i, column=3, sticky='w')
-            ttk.Entry(body, textvariable=delay, width=8).grid(row=row + 2 + i, column=4, sticky='w')
-            ttk.Entry(body, textvariable=count, width=5).grid(row=row + 2 + i, column=5, sticky='w')
-            ttk.Entry(body, textvariable=payload, width=20).grid(row=row + 2 + i, column=6, sticky='w')
+
+            ttk.Label(box, text=f'{i + 1}.').grid(row=base, column=0, sticky='e')
+            ttk.Combobox(box, textvariable=bus, state='readonly', width=4,
+                         values=['1', '2', '3']).grid(row=base, column=1, sticky='w', padx=2)
+            ttk.Entry(box, textvariable=can_id, width=8).grid(row=base, column=2, sticky='w')
+            ttk.Entry(box, textvariable=dlc, width=4).grid(row=base, column=3, sticky='w')
+            ttk.Entry(box, textvariable=delay, width=7).grid(row=base, column=4, sticky='w')
+            ttk.Entry(box, textvariable=count, width=4).grid(row=base, column=5, sticky='w')
+
+            ttk.Label(box, text='данные:', foreground='#555').grid(
+                row=base + 1, column=0, sticky='e')
+            ttk.Entry(box, textvariable=payload, width=26, font=('Consolas', 9)).grid(
+                row=base + 1, column=1, columnspan=5, sticky='w', padx=2, pady=(0, 6))
             self.cs_rows.append((bus, can_id, dlc, delay, count, payload))
 
         self._error = ''
@@ -853,7 +869,8 @@ class NewRecordDialog(tk.Toplevel):
                                 justify='left')
         self.status.grid(row=6, column=0, columnspan=3, sticky='w', pady=(8, 0))
 
-        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444')
+        self.preview = ttk.Label(body, text='', font=('Consolas', 9), foreground='#444',
+                                 wraplength=520, justify='left')
         self.preview.grid(row=7, column=0, columnspan=3, sticky='w', pady=(4, 0))
 
         btns = ttk.Frame(body)
