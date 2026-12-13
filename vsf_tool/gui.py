@@ -305,6 +305,9 @@ class ValueDialog(tk.Toplevel):
 
     def _refresh(self):
         """Проверка при каждом нажатии клавиши."""
+        # при первичном заполнении полей индикатор ещё не создан
+        if not hasattr(self, 'status'):
+            return
         data = self._encode()
         if data is None:
             where = {'3001': 'адрес', 'geo': 'координаты'}.get(self.special, 'значение')
