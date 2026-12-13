@@ -214,7 +214,7 @@ v0 = v1 = 0
 python -m vsf_tool gui
 
 # проверки
-python -m unittest discover -s tests -v   # 63 теста, файлы устройства не нужны
+python -m unittest discover -s tests -v   # 64 теста, файлы устройства не нужны
 python tools\selftest.py                  # round-trip на реальных дампах
 python tools\gui_smoke.py file.vsf        # автопрогон GUI
 
