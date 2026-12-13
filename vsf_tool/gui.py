@@ -412,11 +412,18 @@ class ValueDialog(tk.Toplevel):
         out[49] = (out[49] & 3) | (selector << 2)
         return bytes(out)
 
+    @staticmethod
+    def _format_hex(text: str) -> str:
+        """Привести ввод к виду «fc ff 0f ff»: только hex, парами через пробел."""
+        clean = ''.join(ch for ch in text.lower() if ch in '0123456789abcdef')
+        clean = clean[:16]
+        return ' '.join(clean[i:i + 2] for i in range(0, len(clean), 2))
+
     def _build_5502(self, body, row):
         """CAN-скрипт: имя, тип фрейма, повторы и четыре кадра.
 
-        Кадр занимает две строки — числа сверху, данные снизу: так форма
-        остаётся узкой и не расползается по ширине экрана.
+        Кадр занимает две строки — числа сверху, данные снизу. Пустые кадры
+        по умолчанию скрыты: у большинства скриптов заполнены один-два.
         """
         from .decode import decode_can_script
         script = decode_can_script(self.record.data)
@@ -447,6 +454,9 @@ class ValueDialog(tk.Toplevel):
                 row=1, column=c, sticky='w', pady=(8, 2))
 
         self.cs_rows = []
+        self._cs_widgets = []
+        self._cs_empty = []
+        self._cs_fmt_guard = False
         for i, frame in enumerate(script['rows']):
             base = 2 + i * 2
             bus = tk.StringVar(value=str(frame['bus']))
@@ -454,27 +464,70 @@ class ValueDialog(tk.Toplevel):
             dlc = tk.StringVar(value=str(frame['dlc']))
             delay = tk.StringVar(value=str(frame['delay']))
             count = tk.StringVar(value=str(frame['count']))
-            payload = tk.StringVar(value=frame['data'].hex())
+            payload = tk.StringVar(value=self._format_hex(frame['data'].hex()))
+            payload.trace_add('write', lambda *_, v=payload: self._tidy_hex(v))
 
-            ttk.Label(box, text=f'{i + 1}.').grid(row=base, column=0, sticky='e')
-            ttk.Combobox(box, textvariable=bus, state='readonly', width=4,
-                         values=['1', '2', '3']).grid(row=base, column=1, sticky='w', padx=2)
-            ttk.Entry(box, textvariable=can_id, width=8).grid(row=base, column=2, sticky='w')
-            ttk.Entry(box, textvariable=dlc, width=4).grid(row=base, column=3, sticky='w')
-            ttk.Entry(box, textvariable=delay, width=7).grid(row=base, column=4, sticky='w')
-            ttk.Entry(box, textvariable=count, width=4).grid(row=base, column=5, sticky='w')
-
-            ttk.Label(box, text='данные:', foreground='#555').grid(
-                row=base + 1, column=0, sticky='e')
-            ttk.Entry(box, textvariable=payload, width=26, font=('Consolas', 9)).grid(
-                row=base + 1, column=1, columnspan=5, sticky='w', padx=2, pady=(0, 6))
+            widgets = []
+            widgets.append(ttk.Label(box, text=f'{i + 1}.'))
+            widgets[-1].grid(row=base, column=0, sticky='e')
+            widgets.append(ttk.Combobox(box, textvariable=bus, state='readonly', width=4,
+                                        values=['1', '2', '3']))
+            widgets[-1].grid(row=base, column=1, sticky='w', padx=2)
+            widgets.append(ttk.Entry(box, textvariable=can_id, width=8))
+            widgets[-1].grid(row=base, column=2, sticky='w')
+            widgets.append(ttk.Entry(box, textvariable=dlc, width=4))
+            widgets[-1].grid(row=base, column=3, sticky='w')
+            widgets.append(ttk.Entry(box, textvariable=delay, width=7))
+            widgets[-1].grid(row=base, column=4, sticky='w')
+            widgets.append(ttk.Entry(box, textvariable=count, width=4))
+            widgets[-1].grid(row=base, column=5, sticky='w')
+            widgets.append(ttk.Label(box, text='данные:', foreground='#555'))
+            widgets[-1].grid(row=base + 1, column=0, sticky='e')
+            widgets.append(ttk.Entry(box, textvariable=payload, width=26,
+                                     font=('Consolas', 9)))
+            widgets[-1].grid(row=base + 1, column=1, columnspan=5, sticky='w',
+                             padx=2, pady=(0, 6))
             self.cs_rows.append((bus, can_id, dlc, delay, count, payload))
+            self._cs_widgets.append(widgets)
+            self._cs_empty.append(not frame['can_id'] and not any(frame['data'])
+                                  and not frame['count'])
+
+        self.cs_show_empty = tk.BooleanVar(value=False)
+        ttk.Checkbutton(box, text='показать пустые кадры',
+                        variable=self.cs_show_empty,
+                        command=self._toggle_empty).grid(
+            row=10, column=0, columnspan=6, sticky='w', pady=(4, 0))
+        self._toggle_empty()
 
         self._error = ''
         for var in [self.cs_name, self.cs_type, self.cs_repeat, self.cs_chain] + \
                 [v for row_vars in self.cs_rows for v in row_vars]:
             var.trace_add('write', lambda *_: self._refresh())
         self.entry = None
+
+    def _tidy_hex(self, var):
+        """Превращать набор в «fc ff 0f ff» по ходу ввода."""
+        if self._cs_fmt_guard:
+            return
+        current = var.get()
+        formatted = self._format_hex(current)
+        if formatted != current:
+            self._cs_fmt_guard = True
+            try:
+                var.set(formatted)
+            finally:
+                self._cs_fmt_guard = False
+
+    def _toggle_empty(self):
+        """Скрыть или показать кадры, которые не используются."""
+        show = self.cs_show_empty.get()
+        for i, widgets in enumerate(self._cs_widgets):
+            if self._cs_empty[i] and not show:
+                for w in widgets:
+                    w.grid_remove()
+            else:
+                for w in widgets:
+                    w.grid()
 
     def _encode_5502(self):
         from .decode import decode_can_script
